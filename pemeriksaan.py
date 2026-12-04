@@ -21,9 +21,11 @@ import html as H
 import io
 import json
 import math
+import queue
 import re
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as jam
 from pathlib import Path
@@ -32,7 +34,10 @@ import requests
 
 OCR_URL = "https://api.deepseek.com/v1/tools/ocr"
 TIMEOUT_OCR = 200            # detik; batas total DeepSeek untuk satu berkas adalah 180 detik
-MAKS_PEKERJA_OCR = 4         # berkas yang dibaca bersamaan
+MAKS_PEKERJA_OCR = 4         # berkas yang dibaca bersamaan (batas bersama untuk semua batch dan semua pengguna)
+MAKS_BATCH_PARALEL = 3       # batch pemeriksaan yang diproses bersamaan; sisanya antre
+PERCOBAAN_OCR = 4            # percobaan ulang bila layanan OCR menjawab sibuk (429/503)
+_ANTRE_OCR = threading.BoundedSemaphore(MAKS_PEKERJA_OCR)
 BATAS_TEKS_BERKAS = 30000    # karakter OCR per berkas yang dikirim ke AI
 BATAS_TEKS_TOTAL = 70000
 MAKS_TOKEN_EKSTRAK = 6000
@@ -291,17 +296,21 @@ def potong_strip(data: bytes, n: int = STRIP_DOKUMEN, tumpuk: float = TUMPUK_STR
 def _ocr_mentah(kunci: str, nama: str, data: bytes) -> dict:
     """Satu panggilan API OCR. Tidak melempar galat: kegagalan dicatat pada kunci 'galat'."""
     hasil = {"teks": "", "halaman": 0, "galat": "", "terpotong": []}
-    galat = ""
-    for percobaan in range(2):
+    galat, gagal_koneksi = "", 0
+    for percobaan in range(PERCOBAAN_OCR):
         try:
-            r = requests.post(OCR_URL, headers={"Authorization": f"Bearer {kunci}"},
-                              files={"file": (nama, data)}, data={"purpose": "text_recognition"}, timeout=TIMEOUT_OCR)
+            with _ANTRE_OCR:
+                r = requests.post(OCR_URL, headers={"Authorization": f"Bearer {kunci}"},
+                                  files={"file": (nama, data)}, data={"purpose": "text_recognition"}, timeout=TIMEOUT_OCR)
         except requests.RequestException as e:
             galat = f"gagal terhubung ke DeepSeek ({type(e).__name__})"
+            gagal_koneksi += 1
+            if gagal_koneksi >= 2:
+                break
             continue
-        if r.status_code in (429, 503) and percobaan == 0:
+        if r.status_code in (429, 503) and percobaan < PERCOBAAN_OCR - 1:
             galat = _pesan_http(r.status_code)
-            time.sleep(3)
+            time.sleep(3 * (percobaan + 1))
             continue
         try:
             obj = json.loads((r.text or "").strip() or "{}")
@@ -310,7 +319,7 @@ def _ocr_mentah(kunci: str, nama: str, data: bytes) -> dict:
         if r.status_code != 200 or "error" in obj:
             pesan = (obj.get("error") or {}).get("message") if isinstance(obj.get("error"), dict) else ""
             galat = pesan or _pesan_http(r.status_code)
-            if r.status_code in (429, 503) or "unavailable" in (pesan or "").lower():
+            if "unavailable" in (pesan or "").lower() and percobaan == 0:
                 continue
             break
         halaman = obj.get("pages") or []
@@ -894,6 +903,47 @@ def jalankan(agen, berkas: list[Berkas], p: Pengaturan, progres=lambda t: None) 
     return analisis(agen, ocr, gambar, p, progres)
 
 
+def jalankan_banyak(agen, daftar: list[tuple[str, list[Berkas], Pengaturan]], progres=lambda t: None):
+    """Proses beberapa batch pemeriksaan bersamaan. daftar: [(nama batch, berkas, pengaturan)].
+
+    Menghasilkan (indeks, baris atau None, pesan galat) SESUAI URUTAN daftar, begitu batch itu (dan semua sebelumnya)
+    selesai, sehingga baris sheet tersusun urut dan hasil yang sudah jadi bisa langsung disimpan. Batch yang gagal tidak
+    menghentikan batch lain. 'progres' hanya dipanggil dari thread pemanggil (aman untuk Streamlit)."""
+    if not daftar:
+        return
+    pesan: queue.Queue = queue.Queue()
+
+    def satu(nama: str, berkas: list[Berkas], p: Pengaturan) -> dict:
+        baris = jalankan(agen, berkas, p, lambda t: pesan.put(f"{nama}: {t}"))
+        pesan.put(f"{nama}: selesai dibaca.")
+        return baris
+
+    def teruskan():
+        while not pesan.empty():
+            progres(pesan.get())
+
+    pool = ThreadPoolExecutor(max_workers=min(MAKS_BATCH_PARALEL, len(daftar)))
+    try:
+        tugas = [pool.submit(satu, *d) for d in daftar]
+        i = 0
+        while i < len(tugas):
+            wait([tugas[i]], timeout=0.3)
+            teruskan()
+            if not tugas[i].done():
+                continue
+            hasil, galat = None, ""
+            try:
+                hasil = tugas[i].result()
+            except GalatPemeriksaan as e:
+                galat = str(e)
+            except Exception as e:  # noqa: BLE001
+                galat = f"Terjadi kesalahan yang tidak terduga: {e}"
+            yield i, hasil, galat
+            i += 1
+    finally:                      # bila dihentikan di tengah jalan, batch yang belum mulai dibatalkan
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def gabung_ulang(lama: dict, baru: dict) -> dict:
     """Hasil susun ulang menggantikan kolom hasil AI, tetapi centang dan waktu yang sudah diisi pemeriksa dipertahankan."""
     for k in KUNCI_CEK + KUNCI_WAKTU:
@@ -1125,8 +1175,8 @@ def html_sheet(baris: list[dict], tinggi: str | None = None, id_nama: str = "Has
     isi = []
     if not baris:
         isi.append(f"<tr><th class=\"xs-no\">2</th><td class=\"xs-kosong\" colspan=\"{len(KOLOM)}\">"
-                   "Belum ada data. Unggah atau foto dokumen di sisi kiri, lalu tekan Proses OCR dan SEMAR: "
-                   "baris hasilnya muncul di sini.</td></tr>")
+                   "Belum ada data. Isi tabel batch di atas (minimal dokumen BC), lalu tekan tombol Proses: "
+                   "setiap batch menjadi satu baris di sini.</td></tr>")
     for n, b in enumerate(baris, 2):
         kosong = sel_kosong(b)
         sel = "".join(_sel(b, k[0], k[2], kosong) for k in KOLOM)
@@ -1193,16 +1243,23 @@ div[role="dialog"]:has(.xs-penuh){width:90vw!important;max-width:90vw!important;
 .xs-penuh{height:0;}
 
 .hero.kompak .hero-judul.panjang{font-size:2.35rem;letter-spacing:.04em;}
-.pb-slot-kepala{display:flex;gap:10px;align-items:center;margin:0 0 .35rem 0;}
-.pb-no{width:26px;height:26px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:.82rem;color:#1B1204;background:linear-gradient(135deg,#F58220,#F7B733);}
-.pb-slot-judul{font-family:'Playfair Display',Georgia,serif;font-size:1.08rem;font-weight:700;color:var(--navy);line-height:1.2;}
-.pb-slot-sub{font-size:.76rem;color:#5C6785;line-height:1.35;}
-.pb-hitung{margin-left:auto;font-size:.72rem;font-weight:800;padding:3px 10px;border-radius:999px;color:#9A4B00;background:rgba(245,130,32,.16);border:1px solid rgba(245,130,32,.45);white-space:nowrap;}
+.pb-tabel-judul{font-family:'Playfair Display',Georgia,serif;font-size:1.2rem;font-weight:700;color:var(--navy);margin:0;}
+.pb-tabel-sub{font-size:.78rem;color:#5C6785;margin:0 0 .5rem 0;}
+.pb-th{border-radius:14px;padding:7px 11px;min-height:62px;background:linear-gradient(135deg,#0A1F44,#1B4F9C);}
+.pb-th b{display:block;font-size:.86rem;line-height:1.25;color:#fff;} .pb-th span{display:block;font-size:.7rem;line-height:1.3;color:#CFD9F2;}
+.st-key-pb_kepala_grid{padding:0 .75rem;}
+[class*="st-key-pb_batch_"]{border-radius:18px;border:1px solid rgba(10,31,68,.12);background:rgba(255,255,255,.9);padding:.7rem .75rem;box-shadow:0 14px 32px -26px rgba(10,31,68,.6);}
+.pb-batch-no{font-family:'Playfair Display',Georgia,serif;font-size:1.05rem;font-weight:700;color:var(--navy);line-height:1.2;}
+.pb-batch-status{font-size:.72rem;line-height:1.35;color:#9A4B00;} .pb-batch-status.siap{color:#0E7A43;font-weight:700;}
+.pb-sel-kepala{display:flex;gap:8px;align-items:center;justify-content:space-between;}
+.pb-sel-judul{display:none;font-size:.86rem;font-weight:700;color:var(--navy);}
+.pb-hitung{font-size:.7rem;font-weight:800;padding:2px 9px;border-radius:999px;color:#9A4B00;background:rgba(245,130,32,.14);border:1px solid rgba(245,130,32,.4);white-space:nowrap;}
 .pb-hitung.ada{color:#0E7A43;background:rgba(14,122,67,.12);border-color:rgba(14,122,67,.35);}
-.st-key-slot_dokumen,.st-key-slot_label,.st-key-slot_barang,.st-key-slot_lainnya{border-radius:22px;border:1px solid rgba(10,31,68,.09);background:rgba(255,255,255,.88);padding:.9rem 1rem .7rem 1rem;margin-bottom:.8rem;box-shadow:0 14px 32px -24px rgba(10,31,68,.55);}
-.st-key-slot_dokumen [data-testid="stFileUploaderDropzone"],.st-key-slot_label [data-testid="stFileUploaderDropzone"],.st-key-slot_barang [data-testid="stFileUploaderDropzone"],.st-key-slot_lainnya [data-testid="stFileUploaderDropzone"]{border-radius:16px;border:1.5px dashed rgba(245,130,32,.6);background:#FFF8EC;}
-.st-key-slot_dokumen [data-testid="stCameraInput"] video,.st-key-slot_label [data-testid="stCameraInput"] video,.st-key-slot_barang [data-testid="stCameraInput"] video,
-.st-key-slot_dokumen [data-testid="stCameraInput"] img,.st-key-slot_label [data-testid="stCameraInput"] img,.st-key-slot_barang [data-testid="stCameraInput"] img{border-radius:16px;}
+[class*="st-key-pb_sel_"] [data-testid="stFileUploaderDropzone"]{border-radius:12px;border:1.5px dashed rgba(245,130,32,.6);background:#FFF8EC;padding:.45rem;min-height:0;}
+[class*="st-key-pb_sel_"] [data-testid="stFileUploaderDropzoneInstructions"]{display:none;}
+[class*="st-key-pb_sel_"] [data-testid="stFileUploaderDropzone"] button{width:100%;}
+[data-testid="stCameraInput"] video,[data-testid="stCameraInput"] img{border-radius:16px;}
+@media (max-width:640px){.st-key-pb_kepala_grid{display:none;} .pb-sel-judul{display:inline;}}
 .pb-sheet-judul{font-family:'Playfair Display',Georgia,serif;font-size:1.2rem;font-weight:700;color:var(--navy);margin:0;}
 .pb-sheet-sub{font-size:.78rem;color:#5C6785;margin:0 0 .5rem 0;}
 .pb-peringatan{font-size:.82rem;color:#7A3B0C;background:rgba(245,130,32,.12);border-left:4px solid #F58220;border-radius:10px;padding:6px 10px;margin:.25rem 0;}

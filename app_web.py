@@ -1468,16 +1468,17 @@ def tampil_dashboard(lebar: bool = False) -> None:
 # ===========================================================================
 TIPE_GAMBAR = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]
 TIPE_LAINNYA = TIPE_GAMBAR + ["gif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "zip"]
-SLOT_INFO = {
-    "dokumen": dict(no=1, judul="Dokumen", tipe=["pdf"] + TIPE_GAMBAR,
-                    sub="BC 2.5, packing list, dokumen pelengkap (PDF atau foto). Boleh lebih dari satu file atau foto."),
-    "label": dict(no=2, judul="Foto label barang", tipe=TIPE_GAMBAR,
-                  sub="Label pada roll, kemasan, atau barang. Boleh lebih dari satu foto."),
-    "barang": dict(no=3, judul="Foto barang", tipe=TIPE_GAMBAR,
-                   sub="Barang dan kemasannya, dari beberapa sisi. Boleh lebih dari satu foto."),
-    "lainnya": dict(no=4, judul="Foto/File lainnya", tipe=TIPE_LAINNYA,
-                    sub="Tidak dibaca OCR atau SEMAR. Hanya disimpan 7 hari dan tampil di kolom file dokumentasi."),
+SLOT_INFO = {                # satu entri = satu kolom pada tabel batch
+    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR, sub="BC 2.5, packing list, pelengkap (wajib)"),
+    "label": dict(judul="Foto Label", tipe=TIPE_GAMBAR, sub="Label pada roll, kemasan, atau barang"),
+    "barang": dict(judul="Foto Barang", tipe=TIPE_GAMBAR, sub="Barang dan kemasan dari beberapa sisi"),
+    "lainnya": dict(judul="Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
 }
+LEBAR_GRID = [1.15, 2.2, 2.2, 2.2, 2.2]     # kolom "Batch" + empat kolom berkas
+BATCH_AWAL = 2                              # jumlah baris kosong saat halaman dibuka
+MAKS_BARIS_BATCH = 20
+# Dialog yang memuat ulang halaman saat ditutup (Streamlit lama tidak mendukung argumen ini)
+_KW_DIALOG = {"on_dismiss": "rerun"} if "on_dismiss" in inspect.signature(st.dialog).parameters else {}
 
 
 def tampil_hero_periksa() -> None:
@@ -1490,7 +1491,7 @@ def tampil_hero_periksa() -> None:
     <div class="hero-teks">
       <span class="hero-label">Bea Cukai &middot; OCR dan SEMAR untuk pemeriksa</span>
       <h1 class="hero-judul panjang">PEMERIKSAAN BARANG</h1>
-      <p class="hero-sub">Foto atau unggah dokumen, label, dan barang. SEMAR membaca (OCR), menyusun baris sheet hasil pemeriksaan, dan menyiapkannya untuk diunduh.</p>
+      <p class="hero-sub">Satu baris untuk satu pemeriksaan. Isi beberapa batch sekaligus; SEMAR membaca (OCR) dan menyusun satu baris sheet untuk tiap batch.</p>
       <div class="hero-pil"><span>OCR dokumen</span><span>SEMAR membaca foto barang</span><span>Sheet layar penuh</span></div>
     </div>
   </div>
@@ -1539,102 +1540,188 @@ def _init_periksa() -> None:
         ss.pb_dimuat = True
         _muat_riwayat()
     ss.setdefault("pb_seq", 0)
-    ss.setdefault("pb_ver", 0)
-    ss.setdefault("pb_kamera", {s: [] for s in SLOT_INFO})
-    ss.setdefault("pb_kamver", {s: 0 for s in SLOT_INFO})
-    for _s in SLOT_INFO:                              # sesi lama yang dibuat sebelum ada menu baru
-        ss.pb_kamera.setdefault(_s, [])
-        ss.pb_kamver.setdefault(_s, 0)
+    ss.setdefault("pb_uid", 0)                        # nomor unik baris, dipakai sebagai kunci widget
+    ss.setdefault("pb_antrean", [])                   # baris tabel batch: [{"uid", "no"}]
+    ss.setdefault("pb_kamera", {})                    # foto kamera per sel: {(uid, kolom): [{"nama", "data"}]}
+    ss.setdefault("pb_kamver", 0)
+    ss.setdefault("pb_galat", {})                     # pesan gagal per baris tabel: {uid: pesan}
+    if not ss.pb_antrean:
+        for _ in range(BATCH_AWAL):
+            _tambah_batch()
 
 
-def _simpan_foto(slot: str) -> None:
+def _tambah_batch() -> None:
     ss = st.session_state
-    foto = ss.get(f"pb_cam_{slot}_{ss.pb_kamver[slot]}")
+    ss.pop("pb_ringkasan", None)
+    ss.pb_uid += 1
+    ss.pb_antrean.append({"uid": ss.pb_uid, "no": max((b["no"] for b in ss.pb_antrean), default=0) + 1})
+
+
+def _buang_batch(uid: int) -> None:
+    """Hapus satu baris tabel beserta foto kameranya. Tabel tidak pernah dibiarkan tanpa baris."""
+    ss = st.session_state
+    ss.pb_antrean = [b for b in ss.pb_antrean if b["uid"] != uid]
+    ss.pb_galat.pop(uid, None)
+    for slot in SLOT_INFO:
+        ss.pb_kamera.pop((uid, slot), None)
+    if not ss.pb_antrean:
+        _tambah_batch()
+
+
+def _simpan_foto(uid: int, slot: str) -> None:
+    ss = st.session_state
+    foto = ss.get(f"pb_cam_{uid}_{slot}_{ss.pb_kamver}")
     if foto is None:
         return
-    ss.pb_kamera[slot].append({"nama": f"kamera_{slot}_{time.strftime('%H%M%S')}_{len(ss.pb_kamera[slot]) + 1}.jpg",
-                               "data": foto.getvalue()})
-    ss.pb_kamver[slot] += 1           # kamera dikosongkan agar siap mengambil foto berikutnya
+    daftar = ss.pb_kamera.setdefault((uid, slot), [])
+    daftar.append({"nama": f"kamera_{slot}_{time.strftime('%H%M%S')}_{len(daftar) + 1}.jpg", "data": foto.getvalue()})
+    ss.pb_kamver += 1                 # kamera dikosongkan agar siap mengambil foto berikutnya
 
 
-def _hapus_foto(slot: str, i: int) -> None:
-    st.session_state.pb_kamera[slot].pop(i)
+def _hapus_foto(uid: int, slot: str, i: int) -> None:
+    st.session_state.pb_kamera[(uid, slot)].pop(i)
 
 
-def _berkas_slot(slot: str) -> list[PM.Berkas]:
+def _berkas_sel(uid: int, slot: str) -> list[PM.Berkas]:
+    """Semua file dan foto kamera pada satu sel tabel."""
     ss = st.session_state
-    unggahan = ss.get(f"pb_up_{slot}_{ss.pb_ver}") or []
+    unggahan = ss.get(f"pb_up_{uid}_{slot}") or []
     hasil = [PM.Berkas(slot, f.name, f.getvalue(), "unggah") for f in unggahan]
-    hasil += [PM.Berkas(slot, f["nama"], f["data"], "kamera") for f in ss.pb_kamera[slot]]
+    hasil += [PM.Berkas(slot, f["nama"], f["data"], "kamera") for f in ss.pb_kamera.get((uid, slot), [])]
     return hasil
 
 
-def _slot_masukan(slot: str) -> int:
+@st.dialog("Ambil foto", **_KW_DIALOG)
+def dialog_kamera(uid: int, no: int, slot: str) -> None:
+    ss = st.session_state
+    st.markdown(f"**Batch {no} &middot; {SLOT_INFO[slot]['judul']}**")
+    foto = st.camera_input("Kamera", key=f"pb_cam_{uid}_{slot}_{ss.pb_kamver}", label_visibility="collapsed")
+    if foto is not None:
+        st.button("Simpan foto ini", key=f"pb_simpan_{uid}_{slot}_{ss.pb_kamver}", type="primary",
+                  icon=":material/add_a_photo:", on_click=_simpan_foto, args=(uid, slot))
+    st.caption(f"{len(ss.pb_kamera.get((uid, slot), []))} foto kamera tersimpan di sel ini. Ambil foto, tekan Simpan foto ini, "
+               "ulangi bila perlu, lalu tekan Selesai. Kamera hanya jalan di localhost atau https.")
+    if st.button("Selesai", key=f"pb_kamselesai_{uid}_{slot}", icon=":material/check:"):
+        st.rerun()
+
+
+def _sel_masukan(uid: int, no: int, slot: str) -> int:
+    """Satu sel tabel: unggah banyak file + kamera. Mengembalikan jumlah berkas di sel."""
     ss, info = st.session_state, SLOT_INFO[slot]
-    with st.container(key=f"slot_{slot}"):
+    with st.container(key=f"pb_sel_{slot}_{uid}"):
         kepala = st.empty()
-        st.file_uploader(info["judul"], type=info["tipe"], accept_multiple_files=True,
-                         key=f"pb_up_{slot}_{ss.pb_ver}", label_visibility="collapsed")
-        if st.toggle("Buka kamera", key=f"pb_kamtog_{slot}"):
-            foto = st.camera_input(f"Foto {info['judul'].lower()}", key=f"pb_cam_{slot}_{ss.pb_kamver[slot]}",
-                                   label_visibility="collapsed")
-            if foto is not None:
-                st.button("Simpan foto ini", key=f"pb_simpan_{slot}_{ss.pb_kamver[slot]}", type="primary",
-                          icon=":material/add_a_photo:", on_click=_simpan_foto, args=(slot,))
-            st.caption("Ambil foto, tekan Simpan foto ini, lalu ambil foto berikutnya. Kamera hanya jalan di localhost atau https. "
-                       "Di HP, tombol unggah juga menawarkan kamera.")
-        if ss.pb_kamera[slot]:
-            kolom = st.columns(4)
-            for i, f in enumerate(ss.pb_kamera[slot]):
-                with kolom[i % 4]:
+        st.file_uploader(f"{info['judul']} batch {no}", type=info["tipe"], accept_multiple_files=True,
+                         key=f"pb_up_{uid}_{slot}", label_visibility="collapsed")
+        if st.button("Kamera", key=f"pb_kam_{uid}_{slot}", icon=":material/photo_camera:", width="stretch"):
+            dialog_kamera(uid, no, slot)
+        foto = ss.pb_kamera.get((uid, slot), [])
+        if foto:
+            kolom = st.columns(2)
+            for i, f in enumerate(foto):
+                with kolom[i % 2]:
                     st.image(f["data"], width="stretch")
-                    st.button("Hapus", key=f"pb_hapusfoto_{slot}_{i}_{len(ss.pb_kamera[slot])}",
-                              icon=":material/close:", on_click=_hapus_foto, args=(slot, i))
-        n = len(_berkas_slot(slot))
-        label = f"{n} berkas" if n else "kosong"
-        kepala.markdown(
-            f'<div class="pb-slot-kepala"><span class="pb-no">{info["no"]}</span>'
-            f'<div><div class="pb-slot-judul">{info["judul"]}</div><div class="pb-slot-sub">{info["sub"]}</div></div>'
-            f'<span class="pb-hitung{" ada" if n else ""}">{label}</span></div>', unsafe_allow_html=True)
+                    st.button("Hapus", key=f"pb_hapusfoto_{uid}_{slot}_{i}_{len(foto)}", on_click=_hapus_foto,
+                              args=(uid, slot, i), width="stretch")
+        n = len(_berkas_sel(uid, slot))
+        kepala.markdown(f'<div class="pb-sel-kepala"><span class="pb-sel-judul">{info["judul"]}</span>'
+                        f'<span class="pb-hitung{" ada" if n else ""}">{f"{n} berkas" if n else "kosong"}</span></div>',
+                        unsafe_allow_html=True)
     return n
 
 
+def _baca_kemasan(teks: str) -> int | None:
+    angka = PM.baca_angka(teks) if teks.strip() else None
+    return int(angka) if angka and angka >= 1 else None
+
+
+def _baris_batch(uid: int, no: int) -> dict:
+    """Satu baris tabel = satu batch pemeriksaan. Mengembalikan jumlah berkas per kolom."""
+    with st.container(key=f"pb_batch_{uid}"):
+        kolom = st.columns(LEBAR_GRID, gap="small")
+        with kolom[0]:
+            st.markdown(f'<div class="pb-batch-no">Batch {no}</div>', unsafe_allow_html=True)
+            status = st.empty()
+            st.button("Hapus", key=f"pb_buang_{uid}", icon=":material/delete:", on_click=_buang_batch, args=(uid,),
+                      help=f"Hapus baris batch {no} dari tabel ini (sheet hasil tidak berubah)")
+        jumlah = {}
+        for kol, slot in zip(kolom[1:], SLOT_INFO):
+            with kol:
+                jumlah[slot] = _sel_masukan(uid, no, slot)
+        if jumlah["dokumen"]:
+            kurang = [n for s, n in (("label", "label"), ("barang", "barang")) if not jumlah[s]]
+            teks = '<div class="pb-batch-status siap">Siap diproses</div>'
+            if kurang:
+                teks += f'<div class="pb-batch-status">tanpa foto {" dan ".join(kurang)}</div>'
+        elif any(jumlah.values()):
+            teks = '<div class="pb-batch-status">Belum ada dokumen BC</div>'
+        else:
+            teks = '<div class="pb-batch-status">Kosong</div>'
+        status.markdown(teks, unsafe_allow_html=True)
+        if uid in st.session_state.pb_galat:
+            st.error(f"Gagal diproses. {st.session_state.pb_galat[uid]} Berkas masih ada di baris ini; perbaiki lalu proses lagi.")
+        with st.expander(f"Catatan dan pengaturan khusus batch {no} (opsional)"):
+            a, b, c = st.columns(3)
+            a.selectbox("Tingkat pemeriksaan", ["Ikuti umum", 10, 30], key=f"pb_b_tingkat_{uid}",
+                        format_func=lambda x: x if isinstance(x, str) else f"{x}%")
+            b.selectbox("Kondisi barang", ["Ikuti umum", "Sesuai foto (SEMAR)", "Baik", "Rusak"], key=f"pb_b_kondisi_{uid}")
+            kem = c.text_input("Jumlah kemasan diperiksa (kosong = otomatis)", key=f"pb_b_kem_{uid}")
+            if kem.strip() and _baca_kemasan(kem) is None:
+                c.warning("Tidak terbaca; dihitung otomatis.")
+            st.text_area("Catatan pemeriksa", key=f"pb_b_catatan_{uid}", height=80,
+                         placeholder="Mis. kegunaan barang, kondisi kemasan, atau hal yang tidak terlihat di foto")
+    return jumlah
+
+
+def _tabel_batch() -> list[tuple[dict, dict]]:
+    """Tabel masukan: baris = batch, kolom = jenis berkas. Mengembalikan [(baris, jumlah berkas per kolom)]."""
+    ss = st.session_state
+    st.markdown('<div class="pb-tabel-judul">Batch pemeriksaan</div>'
+                '<div class="pb-tabel-sub">Satu baris untuk satu pemeriksaan, dan menjadi satu baris di sheet hasil. '
+                'Setiap sel bisa diisi lebih dari satu file atau foto.</div>', unsafe_allow_html=True)
+    with st.container(key="pb_kepala_grid"):
+        kolom = st.columns(LEBAR_GRID, gap="small")
+        kolom[0].markdown('<div class="pb-th"><b>Batch</b></div>', unsafe_allow_html=True)
+        for kol, info in zip(kolom[1:], SLOT_INFO.values()):
+            kol.markdown(f'<div class="pb-th"><b>{info["judul"]}</b><span>{info["sub"]}</span></div>', unsafe_allow_html=True)
+    isi = [(b, _baris_batch(b["uid"], b["no"])) for b in list(ss.pb_antrean)]
+    st.button("Tambah baris batch", key="pb_tambah", icon=":material/add:", on_click=_tambah_batch,
+              disabled=len(ss.pb_antrean) >= MAKS_BARIS_BATCH)
+    return isi
+
+
 def _pengaturan_periksa() -> PM.Pengaturan:
-    with st.expander("Pengaturan pemeriksaan", icon=":material/tune:"):
+    """Pengaturan umum: berlaku untuk semua batch, kecuali yang diganti pada barisnya."""
+    with st.expander("Pengaturan umum (berlaku untuk semua batch)", icon=":material/tune:"):
         tingkat = st.radio("Tingkat pemeriksaan (sesuai Instruksi Pemeriksaan)", [10, 30], horizontal=True,
                            format_func=lambda x: f"{x}%", key="pb_tingkat")
         kondisi = st.radio("Kondisi barang", ["Sesuai foto (SEMAR)", "Baik", "Rusak"], horizontal=True, key="pb_kondisi")
-        kem = st.text_input("Jumlah kemasan yang diperiksa (kosongkan = hitung otomatis)", key="pb_kem")
-        catatan = st.text_area("Catatan pemeriksa (opsional)", key="pb_catatan", height=80,
-                               placeholder="Mis. kegunaan barang, kondisi kemasan, atau hal yang tidak terlihat di foto")
-        st.caption("Waktu bawaan mengikuti template pemeriksa (bongkar muat 09:00 sampai 10:00, pemeriksaan 10:01 sampai 11:01). Ubah bila berbeda.")
+        st.caption("Waktu bawaan mengikuti template pemeriksa (bongkar muat 09:00 sampai 10:00, pemeriksaan 10:01 sampai 11:01). "
+                   "Waktu tiap batch bisa diubah setelah jadi, di tab Koreksi.")
         a, b = st.columns(2)
         bm1 = a.time_input("Bongkar muat: mulai", value=PM.JAM_BAWAAN["bm_mulai"], step=60, key="pb_bm1")
         bm2 = b.time_input("Bongkar muat: selesai", value=PM.JAM_BAWAAN["bm_selesai"], step=60, key="pb_bm2")
         pr1 = a.time_input("Pemeriksaan: mulai", value=PM.JAM_BAWAAN["per_mulai"], step=60, key="pb_pr1")
         pr2 = b.time_input("Pemeriksaan: selesai", value=PM.JAM_BAWAAN["per_selesai"], step=60, key="pb_pr2")
-    angka = PM.baca_angka(kem) if kem.strip() else None
-    if kem.strip() and (angka is None or angka < 1):
-        st.warning("Jumlah kemasan diperiksa tidak terbaca; dihitung otomatis.")
-        angka = None
     return PM.Pengaturan(tingkat=tingkat, kondisi="" if kondisi.startswith("Sesuai") else kondisi.lower(),
-                         catatan=catatan, kemasan_override=int(angka) if angka else None,
                          bm_mulai=bm1, bm_selesai=bm2, per_mulai=pr1, per_selesai=pr2)
 
 
-def _proses_periksa(p: PM.Pengaturan) -> None:
+def _pengaturan_batch(umum: PM.Pengaturan, uid: int) -> PM.Pengaturan:
+    from dataclasses import replace
     ss = st.session_state
-    berkas = [b for s in SLOT_INFO for b in _berkas_slot(s)]
-    try:
-        with st.status("SEMAR sedang memproses...", expanded=True) as stt:
-            hasil = PM.jalankan(agen, berkas, p, progres=stt.write)
-            stt.update(label="Selesai. Baris baru sudah masuk ke sheet.", state="complete", expanded=False)
-    except PM.GalatPemeriksaan as e:
-        st.error(str(e))
-        return
-    except Exception as e:  # noqa: BLE001
-        st.error(f"Terjadi kesalahan yang tidak terduga: {e}")
-        return
+    tingkat = ss.get(f"pb_b_tingkat_{uid}", "Ikuti umum")
+    kondisi = ss.get(f"pb_b_kondisi_{uid}", "Ikuti umum")
+    if kondisi == "Ikuti umum":
+        kondisi = umum.kondisi
+    else:
+        kondisi = "" if kondisi.startswith("Sesuai") else kondisi.lower()
+    return replace(umum, tingkat=umum.tingkat if tingkat == "Ikuti umum" else tingkat, kondisi=kondisi,
+                   catatan=ss.get(f"pb_b_catatan_{uid}", ""), kemasan_override=_baca_kemasan(ss.get(f"pb_b_kem_{uid}", "")))
+
+
+def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
+    """Simpan satu baris hasil beserta file dokumentasinya, lalu masukkan ke sheet."""
+    ss = st.session_state
     hasil["rev"], hasil["berkas"] = 0, []
     _u = ss.get("_user")
     if _u:
@@ -1658,11 +1745,35 @@ def _proses_periksa(p: PM.Pengaturan) -> None:
             "Baris dan foto dokumentasi ini TIDAK tersimpan di database (belum tersambung), jadi hilang saat sesi berakhir."]
     ss.pb_baris.append(hasil)
     ss.pb_pilih = hasil["id"]
-    ss.pb_ver += 1                                   # kosongkan kolom unggah untuk dokumen berikutnya
-    ss.pb_kamera = {s: [] for s in SLOT_INFO}
-    for s in SLOT_INFO:
-        ss.pb_kamver[s] += 1
-    if ss.get("pb_auto_buka", True):
+
+
+def _proses_periksa(siap: list[dict], umum: PM.Pengaturan) -> None:
+    """Proses semua baris yang sudah punya dokumen, beberapa sekaligus. Baris yang berhasil keluar dari tabel;
+    baris yang gagal tetap di tabel bersama berkasnya."""
+    ss = st.session_state
+    daftar = [(f"Batch {b['no']}", [f for s in SLOT_INFO for f in _berkas_sel(b["uid"], s)],
+               _pengaturan_batch(umum, b["uid"])) for b in siap]
+    berhasil, gagal = [], 0
+    ss.pop("pb_ringkasan", None)
+    for b in siap:
+        ss.pb_galat.pop(b["uid"], None)
+    with st.status(f"SEMAR sedang memproses {len(daftar)} batch...", expanded=True) as stt:
+        st.caption("Tunggu sampai selesai. Mengklik tombol lain saat proses berjalan akan menghentikannya.")
+        maju = st.progress(0.0, text=f"0 dari {len(daftar)} batch selesai")
+        catatan = st.container(height=220, border=False)
+        for i, hasil, galat in PM.jalankan_banyak(agen, daftar, progres=catatan.write):
+            nama, berkas, _p = daftar[i]
+            if hasil is None:
+                ss.pb_galat[siap[i]["uid"]] = galat
+                gagal += 1
+            else:
+                _simpan_hasil(hasil, berkas)
+                _buang_batch(siap[i]["uid"])              # langsung dibuang agar tidak terproses dua kali
+                berhasil.append(nama)
+            maju.progress((i + 1) / len(daftar), text=f"{i + 1} dari {len(daftar)} batch selesai")
+        stt.update(label="Selesai.", state="complete" if berhasil else "error", expanded=False)
+    ss["pb_ringkasan"] = (berhasil, gagal)             # bertahan sampai baris ditambah atau proses berikutnya
+    if berhasil and ss.get("pb_auto_buka", True):
         ss.pb_buka_sheet = True
     st.rerun()
 
@@ -1716,9 +1827,6 @@ def _muat_berkas(mode: str, meta: dict, token: int) -> dict:
 
 
 DIALOG_CHROME = 170   # px di atas/bawah sheet pada dialog (judul + tombol); ubah bila ada celah atau sheet terpotong
-_KW_DIALOG = {"on_dismiss": "rerun"} if "on_dismiss" in inspect.signature(st.dialog).parameters else {}
-
-
 @st.dialog("Sheet hasil pemeriksaan", width="large", **_KW_DIALOG)
 def dialog_sheet() -> None:
     baris = st.session_state.get("pb_baris", [])
@@ -1937,27 +2045,30 @@ def tampil_pemeriksaan() -> None:
     _init_periksa()
     st.markdown("<style>.block-container{max-width:1380px!important;}</style>", unsafe_allow_html=True)
     tampil_hero_periksa()
-    kiri, kanan = st.columns([5, 7], gap="large")
-    with kiri:
-        jumlah = {s: _slot_masukan(s) for s in SLOT_INFO}
-        p = _pengaturan_periksa()
-        siap = jumlah["dokumen"] > 0
-        if st.button("Proses OCR dan SEMAR", key="pb_proses", type="primary", icon=":material/auto_awesome:",
-                     width="stretch", disabled=not siap):
-            _proses_periksa(p)
-        _status_penyimpanan()
-        if not siap:
-            st.caption("Tambahkan minimal satu dokumen untuk memulai.")
-        elif not (jumlah["label"] and jumlah["barang"]):
-            st.caption("Foto label dan foto barang belum lengkap. Uraian fisik di sheet akan lebih sedikit tanpa keduanya.")
-    with kanan:
-        t1, t2, t3 = st.tabs(["Sheet hasil", "Koreksi dan SEMAR", "Teks OCR"])
-        with t1:
-            _tab_sheet()
-        with t2:
-            _tab_koreksi()
-        with t3:
-            _tab_ocr()
+    isi = _tabel_batch()
+    berhasil, gagal = st.session_state.get("pb_ringkasan", ([], 0))
+    if berhasil:
+        st.success(f"{len(berhasil)} baris baru masuk ke sheet: {', '.join(berhasil)}.")
+    if gagal:
+        st.error(f"{gagal} batch gagal diproses. Penyebabnya tertulis pada barisnya di tabel.")
+    umum = _pengaturan_periksa()
+    siap = [b for b, jumlah in isi if jumlah["dokumen"]]
+    tanpa_dok = [str(b["no"]) for b, jumlah in isi if not jumlah["dokumen"] and any(jumlah.values())]
+    if tanpa_dok:
+        st.warning(f"Batch {', '.join(tanpa_dok)} belum punya dokumen BC, jadi tidak ikut diproses.")
+    if st.button(f"Proses {len(siap)} batch (OCR dan SEMAR)" if siap else "Proses OCR dan SEMAR", key="pb_proses",
+                 type="primary", icon=":material/auto_awesome:", width="stretch", disabled=not siap):
+        _proses_periksa(siap, umum)
+    if not siap:
+        st.caption("Isi minimal satu dokumen BC pada salah satu baris untuk memulai.")
+    _status_penyimpanan()
+    t1, t2, t3 = st.tabs(["Sheet hasil", "Koreksi dan SEMAR", "Teks OCR"])
+    with t1:
+        _tab_sheet()
+    with t2:
+        _tab_koreksi()
+    with t3:
+        _tab_ocr()
     if st.session_state.pop("pb_buka_sheet", False):
         dialog_sheet()
 
