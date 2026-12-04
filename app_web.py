@@ -32,6 +32,7 @@ import base64
 import hashlib
 import hmac
 import html as H
+import importlib
 import inspect
 import io
 import json
@@ -89,6 +90,26 @@ except ImportError as e:  # berkas pendukung belum disalin ke folder ini
         "- `dashboard.py`\n- `peta_wilayah.py`\n- `pemeriksaan.py`\n- `penyimpanan.py`\n- `akun.py`\n- `latar.py`\n\nLalu jalankan ulang SEMAR.")
     st.code(f"Penyebab: {e}", language="text")
     st.stop()
+
+# Pemeriksaan: akun.py harus versi yang cocok dengan app_web.py ini. Setelah berkas diperbarui di GitHub, server
+# bisa masih memakai modul lama yang tersimpan di memori, jadi dimuat ulang dulu sebelum dinyatakan bermasalah.
+_PERLU_AKUN = ("Akun", "HALAMAN_PERAN", "LABEL_PERAN", "PERAN", "PERAN_ADMIN", "PERAN_PEGAWAI", "PERAN_JASA",
+               "PANJANG_NIP", "PANJANG_NIK", "label_id", "normalisasi_wa", "tampil_wa", "sandi_sementara")
+if any(not hasattr(AK, n) for n in _PERLU_AKUN):
+    try:
+        importlib.reload(PS)          # akun.py memakai penyimpanan.py, jadi dimuat ulang lebih dulu
+        importlib.reload(AK)
+        st.cache_resource.clear()     # buang koneksi database yang dibuat oleh modul lama
+    except Exception as e:  # noqa: BLE001
+        print(f"  [modul] gagal memuat ulang akun.py: {type(e).__name__}: {e}")
+    _HILANG_AKUN = [n for n in _PERLU_AKUN if not hasattr(AK, n)]
+    if _HILANG_AKUN:
+        st.error("File akun.py di server masih VERSI LAMA, jadi aplikasi belum bisa berjalan.")
+        st.markdown("Unggah `akun.py` dan `penyimpanan.py` versi terbaru (timpa yang lama), "
+                    "lalu **Reboot app** lewat menu Manage app.")
+        st.code(f"File yang terbaca : {getattr(AK, '__file__', '?')}\nBagian yang tidak ada: {', '.join(_HILANG_AKUN)}",
+                language="text")
+        st.stop()
 
 DATA_PATH = Path(os.getenv("SEMAR_DATA", S.BASE_DIR / "data_dashboard_semar.xlsx"))
 GAMBAR_SEMAR = Path(os.getenv("SEMAR_GAMBAR", S.BASE_DIR / "semar_melayang.png"))
