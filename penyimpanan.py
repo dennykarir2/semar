@@ -16,6 +16,7 @@ import base64
 import io
 import json
 import os
+import re
 import time
 from dataclasses import asdict, is_dataclass
 from datetime import time as jam
@@ -25,6 +26,10 @@ MASA_SIMPAN_HARI = 7
 MAKS_BYTE_BERKAS = 20 * 1024 * 1024     # PDF/berkas lebih besar dari ini tidak disimpan
 SISI_SIMPAN = 2400                       # foto disimpan dengan sisi terpanjang segini (kualitas cukup untuk dokumentasi)
 SISI_MINI = 96                           # gambar kecil di dalam sel sheet
+RASIO_UKURAN = 0.75                      # file dokumentasi dikompres sampai ukurannya paling besar 75% dari ukuran aslinya
+KUALITAS_MAKS = 95                       # kualitas JPEG tertinggi yang dicoba
+KUALITAS_MIN = 40                        # di bawah ini kualitas tidak diturunkan lagi; ukuran gambar yang dikecilkan
+SISI_MIN = 600                           # gambar tidak dikecilkan sampai sisi terpanjangnya di bawah ini
 PREFIKS = "semar_"                       # awalan nama tabel, agar aman bila database dipakai bersama aplikasi lain
 
 _SKEMA_SQLITE = [
@@ -151,6 +156,9 @@ class Penyimpanan:
             hasil.setdefault(int(m["baris_id"]), []).append(m)
         return hasil
 
+    def ubah_nama_berkas(self, id_: int, nama: str) -> None:
+        self._q(f"UPDATE {PREFIKS}berkas SET nama = ? WHERE id = ?", (nama, id_))
+
     def ambil_berkas(self, id_: int) -> dict | None:
         r = self._q(f"SELECT {_KOLOM_META}, data FROM {PREFIKS}berkas WHERE id = ?", (id_,), "satu")
         if r is None:
@@ -174,17 +182,99 @@ class Penyimpanan:
 
 
 # ===========================================================================
-# Persiapan berkas sebelum disimpan
+# Persiapan berkas sebelum disimpan: ganti nama, kompres 75%
 # ===========================================================================
-def siapkan_untuk_simpan(nama: str, data: bytes) -> tuple[str, str, bytes, str]:
-    """Kembalikan (nama, mime, data, mini_base64). Foto dikecilkan ke JPEG (sisi terpanjang SISI_SIMPAN) dan diberi gambar
-    kecil untuk sel sheet. PDF disimpan apa adanya."""
+def nama_dokumentasi(nama: str, nomor: str = "") -> str:
+    """'label plywood.jpg' + nomor '019285' -> '019285 - label plywood.jpg'. Tanpa nomor, nama tidak diubah
+    (selain karakter terlarang di nama file). Nama yang sudah diawali nomor itu tidak diberi awalan dua kali."""
+    nama = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", Path(str(nama or "")).name).strip() or "berkas"
+    nomor = re.sub(r"\s+", " ", str(nomor or "")).strip()
+    if not nomor or nama.startswith(f"{nomor} - "):
+        return nama
+    return f"{nomor} - {nama}"
+
+
+def ganti_nomor_nama(nama: str, nomor_lama: str, nomor_baru: str) -> str:
+    """Nama file setelah nomor pendaftaran dikoreksi: awalan lama dibuang, awalan baru dipasang (tanpa nomor baru: tanpa awalan)."""
+    nomor_lama = re.sub(r"\s+", " ", str(nomor_lama or "")).strip()
+    dasar = nama[len(nomor_lama) + 3:] if nomor_lama and nama.startswith(f"{nomor_lama} - ") else nama
+    return nama_dokumentasi(dasar, nomor_baru)
+
+
+def _jpeg(im, kualitas: int) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=kualitas, optimize=True)
+    return buf.getvalue()
+
+
+def kompres_jpeg(im, target: int) -> bytes:
+    """JPEG dengan kualitas tertinggi yang ukurannya <= target byte. Bila kualitas KUALITAS_MIN pun belum cukup,
+    gambar dikecilkan bertahap (SISI_MIN batasnya). Bila target tetap tak tercapai, dipakai hasil terkecil."""
+    from PIL import Image
+    cur, terkecil = im, None
+    while True:
+        data = _jpeg(cur, KUALITAS_MIN)
+        if terkecil is None or len(data) < len(terkecil):
+            terkecil = data
+        if len(data) <= target:
+            terbaik, lo, hi = data, KUALITAS_MIN + 1, KUALITAS_MAKS      # cari kualitas tertinggi yang masih muat
+            while lo <= hi:
+                q = (lo + hi) // 2
+                d = _jpeg(cur, q)
+                if len(d) <= target:
+                    terbaik, lo = d, q + 1
+                else:
+                    hi = q - 1
+            return terbaik
+        if max(cur.size) * 0.85 < SISI_MIN:
+            return terkecil
+        cur = cur.resize((max(1, round(cur.width * 0.85)), max(1, round(cur.height * 0.85))), Image.LANCZOS)
+
+
+def kompres_pdf(data: bytes, target: int) -> bytes:
+    """PDF dikecilkan dengan memampatkan isinya dan menurunkan kualitas gambar di dalamnya. PDF yang hanya berisi teks
+    tidak bisa dikecilkan banyak: hasilnya dipakai hanya bila lebih kecil, kalau tidak PDF asli disimpan."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except ImportError:
+        return data
+    terbaik = data
+    for kualitas in (None, 70, 55, 40):               # None = hanya pemampatan tanpa mengubah gambar
+        try:
+            w = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+            for hal in w.pages:
+                hal.compress_content_streams()
+                if kualitas is not None:
+                    for gambar in list(hal.images):
+                        try:
+                            gambar.replace(gambar.image.convert("RGB"), quality=kualitas)
+                        except Exception:       # noqa: BLE001  (gambar yang tak bisa diolah dibiarkan)
+                            continue
+            w.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+            buf = io.BytesIO()
+            w.write(buf)
+            hasil = buf.getvalue()
+        except Exception:       # noqa: BLE001  (PDF terenkripsi/rusak: simpan apa adanya)
+            break
+        if len(hasil) < len(terbaik):
+            terbaik = hasil
+        if len(terbaik) <= target:
+            break
+    return terbaik
+
+
+def siapkan_untuk_simpan(nama: str, data: bytes, nomor: str = "") -> tuple[str, str, bytes, str]:
+    """Kembalikan (nama, mime, data, mini_base64).
+    - Nama diganti menjadi '<nomor> - <nama>' (nomor = nomor pendaftaran dokumen) bila nomor ada.
+    - Foto dikompres ke JPEG berukuran paling besar RASIO_UKURAN (75%) dari ukuran aslinya (sisi terpanjang paling besar
+      SISI_SIMPAN) dan diberi gambar kecil untuk sel sheet.
+    - PDF dimampatkan sebisanya (lihat kompres_pdf). File jenis lain disimpan apa adanya."""
+    target = int(len(data) * RASIO_UKURAN)
     if data[:5] == b"%PDF-":
-        return nama, "application/pdf", data, ""
+        return nama_dokumentasi(nama, nomor), "application/pdf", kompres_pdf(data, target), ""
     try:
         from PIL import Image, ImageOps
         im = Image.open(io.BytesIO(data))
-        asli_cukup = (im.format == "JPEG" and max(im.size) <= SISI_SIMPAN and im.getexif().get(274) in (None, 1))
         im = ImageOps.exif_transpose(im)
         if im.mode in ("RGBA", "LA", "P"):
             im = im.convert("RGBA")
@@ -195,29 +285,26 @@ def siapkan_untuk_simpan(nama: str, data: bytes) -> tuple[str, str, bytes, str]:
             im = im.convert("RGB")
         besar = im.copy()
         besar.thumbnail((SISI_SIMPAN, SISI_SIMPAN), Image.LANCZOS)
-        buf = io.BytesIO()
-        besar.save(buf, "JPEG", quality=88, optimize=True)
         kecil = im.copy()
         kecil.thumbnail((SISI_MINI, SISI_MINI), Image.LANCZOS)
-        buf2 = io.BytesIO()
-        kecil.save(buf2, "JPEG", quality=70)
-        mini = base64.b64encode(buf2.getvalue()).decode()
-        if asli_cukup:                       # sudah JPEG dan tidak terlalu besar: simpan apa adanya (tanpa kompres ulang)
-            return nama, "image/jpeg", data, mini
-        return Path(nama).stem + ".jpg", "image/jpeg", buf.getvalue(), mini
+        mini = base64.b64encode(_jpeg(kecil, 70)).decode()
+        nama_jpg = Path(Path(str(nama or "berkas")).name).stem + ".jpg"
+        return nama_dokumentasi(nama_jpg, nomor), "image/jpeg", kompres_jpeg(besar, target), mini
     except Exception:       # noqa: BLE001  (bukan gambar yang dikenal: simpan apa adanya)
         import mimetypes
-        return nama, mimetypes.guess_type(nama)[0] or "application/octet-stream", data, ""
+        return nama_dokumentasi(nama, nomor), mimetypes.guess_type(str(nama))[0] or "application/octet-stream", data, ""
 
 
-def simpan_berkas_baris(db: Penyimpanan, baris_id: int, daftar: list[tuple[str, str, bytes]]) -> tuple[list[dict], list[str]]:
-    """Simpan banyak berkas [(slot, nama, data)] untuk satu baris. Mengembalikan (meta berkas, peringatan)."""
+def simpan_berkas_baris(db: Penyimpanan, baris_id: int, daftar: list[tuple[str, str, bytes]],
+                        nomor: str = "") -> tuple[list[dict], list[str]]:
+    """Simpan banyak berkas [(slot, nama, data)] untuk satu baris. `nomor` = nomor pendaftaran dokumen, dipakai sebagai
+    awalan nama file. Mengembalikan (meta berkas, peringatan)."""
     meta, peringatan = [], []
     for slot, nama, data in daftar:
         if len(data) > MAKS_BYTE_BERKAS:
             peringatan.append(f"{nama} tidak disimpan di dokumentasi karena lebih dari {MAKS_BYTE_BERKAS // (1024 * 1024)} MB.")
             continue
-        n, mime, isi, mini = siapkan_untuk_simpan(nama, data)
+        n, mime, isi, mini = siapkan_untuk_simpan(nama, data, nomor)
         try:
             meta.append(db.simpan_berkas(baris_id, slot, n, mime, isi, mini))
         except Exception as e:      # noqa: BLE001

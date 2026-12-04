@@ -50,6 +50,10 @@ Di server, file lokal hilang setiap aplikasi restart, jadi diperlukan database d
 3. Tempel sebagai `DATABASE_URL` pada Secrets (di dalam tanda kutip), lalu simpan dan muat ulang aplikasi.
 4. Buka halaman Pemeriksaan Barang, buka kotak **Penyimpanan 7 hari**, lalu klik **Periksa penyimpanan**. Harus muncul "Tersambung".
 
+**Nama dan ukuran file dokumentasi.** Saat disimpan, nama file otomatis diawali nomor pendaftaran dokumen (6 angka), misalnya `label plywood.jpg` menjadi `019285 - label plywood.jpg`. Bila nomor pendaftaran dikoreksi di tab Koreksi, awalan nama file ikut diganti. Foto dikompres sampai ukurannya paling besar 75% dari aslinya (sisi terpanjang paling besar 2400 piksel). PDF dimampatkan sebisanya: PDF berisi foto/scan bisa mengecil, PDF yang hanya berisi teks hampir tidak berubah. Jenis file lain (doc, xls, zip, dan sejenisnya) disimpan apa adanya. Hanya file yang disimpan ke dokumentasi yang dikompres; file yang dibaca OCR tetap yang asli.
+
+**Mengunduh dokumentasi dari sheet.** Klik sel kolom U (file dokumentasi) pada baris mana pun untuk mengunduh semua file di sel itu, satu per satu sebagai file terpisah (bukan zip), dengan jeda sekitar 0,6 detik. Tombol Lihat dan Unduh pada tiap file tetap bisa dipakai untuk satu file. Pada unduhan pertama, Chrome dan Edge dapat menampilkan pertanyaan "Izinkan mengunduh beberapa file?"; pilih **Izinkan** agar semua file turun. Izin ini diingat peramban.
+
 Tabel dibuat otomatis (`semar_baris` dan `semar_berkas`). Baris dan file yang lebih tua dari 7 hari dihapus otomatis setiap ada sesi baru.
 Tanpa `DATABASE_URL`, aplikasi memakai file lokal `data_semar/` (cukup untuk komputer sendiri, tidak untuk server).
 

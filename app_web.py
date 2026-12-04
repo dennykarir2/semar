@@ -1498,6 +1498,25 @@ def tampil_hero_periksa() -> None:
 </div>"""), unsafe_allow_html=True)
 
 
+def _selaraskan_nama_berkas(r: dict, nomor_lama: str) -> None:
+    """Nomor pendaftaran pada baris berubah (dikoreksi): awalan nama file dokumentasinya ikut diganti, di database dan di sheet."""
+    nomor_baru = PM.nilai_tampil(r, "no_dok")
+    if nomor_baru == nomor_lama:
+        return
+    db = _database() if r.get("id", 0) > 0 else None
+    for f in r.get("berkas") or []:
+        nama = PS.ganti_nomor_nama(f.get("nama", ""), nomor_lama, nomor_baru)
+        if nama == f.get("nama"):
+            continue
+        if db is not None:
+            try:
+                db.ubah_nama_berkas(f["id"], nama)
+            except Exception as e:  # noqa: BLE001
+                st.session_state["pb_db_galat"] = f"{type(e).__name__}: {e}"
+                continue
+        f["nama"] = nama
+
+
 def _simpan_baris(r: dict) -> None:
     """Simpan perubahan satu baris ke database (baris yang tidak punya id database dilewati)."""
     if r.get("id", 0) <= 0:
@@ -1730,7 +1749,9 @@ def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
     if db is not None:
         try:
             hasil["id"] = db.simpan_baris(PS.baris_ke_json(hasil))
-            hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas])
+            # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres 75%
+            hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas],
+                                                        nomor=PM.nilai_tampil(hasil, "no_dok"))
             if w:
                 hasil["peringatan"] = list(hasil.get("peringatan", [])) + w
                 db.perbarui_baris(hasil["id"], PS.baris_ke_json(hasil))
@@ -1806,6 +1827,11 @@ def _sheet_interaktif(kunci: str, mode: str, in_dialog: bool = False) -> None:
             if ditemukan:
                 ss[f"pb_muat_{kunci}"] = _muat_berkas(ditemukan[0], ditemukan[1], aksi["seq"])
                 st.rerun(scope="fragment" if in_dialog else "app")
+        elif aksi.get("aksi") == "berkas_semua":          # klik sel dokumentasi: semua file pada sel itu diunduh berurutan
+            daftar = PM.aksi_berkas_semua(ss.pb_baris, aksi)
+            if daftar is not None:
+                ss[f"pb_muat_{kunci}"] = _muat_semua_berkas(daftar, aksi["seq"])
+                st.rerun(scope="fragment" if in_dialog else "app")
         elif PM.terapkan_aksi_sheet(ss.pb_baris, aksi):
             _simpan_baris(next(b for b in ss.pb_baris if b.get("id") == aksi["id"]))
             st.rerun(scope="fragment" if in_dialog else "app")
@@ -1826,13 +1852,35 @@ def _muat_berkas(mode: str, meta: dict, token: int) -> dict:
             "b64": base64.b64encode(f["data"]).decode()}
 
 
+def _muat_semua_berkas(daftar: list[dict], token: int) -> dict:
+    """Ambil isi semua file satu sel dokumentasi dari database, berurutan seperti di sel, untuk diunduh satu per satu."""
+    db = _database()
+    hasil, hilang = [], 0
+    for meta in daftar:
+        f = None
+        if db is not None:
+            try:
+                f = db.ambil_berkas(meta["id"])
+            except Exception as e:  # noqa: BLE001
+                st.session_state["pb_db_galat"] = f"{type(e).__name__}: {e}"
+        if f is None:
+            hilang += 1
+            continue
+        hasil.append({"nama": f["nama"], "mime": f["mime"], "b64": base64.b64encode(f["data"]).decode()})
+    if not hasil:
+        return {"token": token, "mode": "galat", "pesan": "File sudah kedaluwarsa atau tidak ditemukan"}
+    pesan = f"{hilang} file tidak ditemukan dan dilewati" if hilang else ""
+    return {"token": token, "mode": "unduh_semua", "berkas": hasil, "pesan": pesan}
+
+
 DIALOG_CHROME = 170   # px di atas/bawah sheet pada dialog (judul + tombol); ubah bila ada celah atau sheet terpotong
 @st.dialog("Sheet hasil pemeriksaan", width="large", **_KW_DIALOG)
 def dialog_sheet() -> None:
     baris = st.session_state.get("pb_baris", [])
     st.markdown('<div class="xs-penuh"></div>', unsafe_allow_html=True)
     a, b = st.columns([4, 1])
-    a.caption("Klik sel untuk menyalin isinya. Klik kolom Rekam LHP sampai CAP TTD untuk V, klik lagi X, klik lagi kosong.")
+    a.caption("Klik sel untuk menyalin isinya. Klik sel file dokumentasi untuk mengunduh semua file di dalamnya. "
+              "Klik kolom Rekam LHP sampai CAP TTD untuk V, klik lagi X, klik lagi kosong.")
     b.download_button("Unduh .xlsx", data=PM.buat_xlsx(baris), key="pb_unduh_dialog", disabled=not baris,
                       file_name=f"hasil_pemeriksaan_{time.strftime('%Y%m%d_%H%M')}.xlsx", icon=":material/download:",
                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
@@ -1864,7 +1912,7 @@ def _tab_sheet() -> None:
     baris = ss.pb_baris
     st.markdown('<div class="pb-sheet-judul">Sheet hasil pemeriksaan</div>'
                 '<div class="pb-sheet-sub">Format kolomnya sama dengan sheet &quot;contoh Output&quot;. '
-                'Setiap dokumen yang diproses menjadi satu baris. Klik sel untuk menyalin isinya; klik kolom Rekam LHP sampai CAP TTD '
+                'Setiap dokumen yang diproses menjadi satu baris. Klik sel untuk menyalin isinya; klik sel file dokumentasi untuk mengunduh semua filenya; klik kolom Rekam LHP sampai CAP TTD '
                 'untuk V, klik lagi X, klik lagi kosong.</div>', unsafe_allow_html=True)
     a, b, c = st.columns([1.35, 1.1, 1])
     if a.button("Buka layar penuh", key="pb_layar_penuh", type="primary", icon=":material/fullscreen:", width="stretch"):
@@ -1918,11 +1966,12 @@ def _tab_koreksi() -> None:
                                       format_func=lambda x: x or "(kosong)", key=pfx + k)
                for i, k in enumerate(PM.KUNCI_CEK)}
         uraian = st.text_area("TEMPLATE URAIAN BARANG", value=r.get("uraian", ""), height=230, key=pfx + "ur")
-        a, b = st.columns(2)
+        a, b, c = st.columns(3)
         nomor_pl = a.text_input("Nomor packing list", value=r.get("nomor_pl", ""), key=pfx + "pl")
-        tingkat = b.radio("Tingkat pemeriksaan", [10, 30], index=0 if r.get("tingkat", 10) == 10 else 1,
+        tgl_pl = b.text_input("Tanggal packing list (DD-MM-YYYY)", value=r.get("tgl_pl", ""), key=pfx + "tglpl")
+        tingkat = c.radio("Tingkat pemeriksaan", [10, 30], index=0 if r.get("tingkat", 10) == 10 else 1,
                           horizontal=True, format_func=lambda x: f"{x}%", key=pfx + "ti")
-        kesimpulan = st.text_area("URAIAN KESIMPULAN (otomatis dari nomor packing list dan tingkat)",
+        kesimpulan = st.text_area("URAIAN KESIMPULAN (otomatis dari nomor dan tanggal packing list serta tingkat)",
                                   value=r.get("kesimpulan", ""), height=200, key=pfx + "ke")
         a, b, c = st.columns(3)
         kem_p = a.text_input("Jumlah Kemasan yg Diperiksa", value="" if r.get("kemasan_periksa") is None else str(r["kemasan_periksa"]), key=pfx + "kp")
@@ -1941,17 +1990,21 @@ def _tab_koreksi() -> None:
         simpan = st.form_submit_button("Simpan perubahan", type="primary")
     if simpan:
         digit = re.sub(r"\D", "", no_dok)
+        nomor_lama = PM.nilai_tampil(r, "no_dok")
         r["no_dok"] = int(digit) if digit else None
+        _selaraskan_nama_berkas(r, nomor_lama)
         r["tgl_dok"], r["perusahaan"], r["uraian"] = PM._tgl_valid(tgl), perusahaan.strip(), uraian.strip()
         r.update(cek)
         r.update(waktu)
         k_diedit = kesimpulan.strip() != (r.get("kesimpulan") or "").strip()
-        berubah = nomor_pl.strip() != r.get("nomor_pl", "") or tingkat != r.get("tingkat", 10)
-        r["nomor_pl"], r["tingkat"] = nomor_pl.strip(), tingkat
+        tgl_pl = PM._tgl_valid(tgl_pl)
+        berubah = (nomor_pl.strip() != r.get("nomor_pl", "") or tgl_pl != r.get("tgl_pl", "")
+                   or tingkat != r.get("tingkat", 10))
+        r["nomor_pl"], r["tgl_pl"], r["tingkat"] = nomor_pl.strip(), tgl_pl, tingkat
         if k_diedit:
             r["kesimpulan"], r["k_auto"] = kesimpulan.strip(), False
         elif (r.get("k_auto") or not r.get("kesimpulan")) and (berubah or not r.get("kesimpulan")):
-            r["kesimpulan"], r["k_auto"] = PM.susun_kesimpulan(r["nomor_pl"], tingkat), True
+            r["kesimpulan"], r["k_auto"] = PM.susun_kesimpulan(r["nomor_pl"], tgl_pl, tingkat), True
         L = PM.baca_angka(kem_p)
         r["kemasan_periksa"] = int(L) if L and L >= 1 else None
         if hitung and r.get("_hit") and r["kemasan_periksa"]:
@@ -2009,6 +2062,7 @@ def _tab_ocr() -> None:
             st.error(f"Terjadi kesalahan yang tidak terduga: {e}")
             return
         baru = PM.gabung_ulang(r, baru)
+        _selaraskan_nama_berkas(baru, PM.nilai_tampil(r, "no_dok"))
         ss.pb_baris[ss.pb_baris.index(r)] = baru
         _simpan_baris(baru)
         st.rerun()
@@ -2018,6 +2072,7 @@ def _status_penyimpanan() -> None:
     ss = st.session_state
     with st.expander("Penyimpanan 7 hari", icon=":material/database:"):
         st.caption(f"Foto dokumentasi dan baris sheet disimpan di database selama {PM.MASA_SIMPAN_HARI} hari, lalu dihapus otomatis. "
+                   "Nama file diawali nomor pendaftaran dokumen, dan ukurannya dikompres menjadi paling besar 75% dari aslinya. "
                    "Semua pengguna aplikasi ini melihat daftar yang sama.")
         db = _database()
         if db is None:

@@ -63,8 +63,8 @@ SINONIM_KEMASAN = {"RO": "ROLL", "ROLLS": "ROLL", "PK": "PACKAGE", "PKG": "PACKA
 SINONIM_SATUAN = {"PCS": "PCE", "PC": "PCE", "PIECE": "PCE", "PIECES": "PCE", "METER": "MTR", "METRE": "MTR",
                   "KG": "KGM", "KGS": "KGM", "TON": "TNE", "TONNE": "TNE", "TONNES": "TNE"}
 
-# Template kesimpulan pemeriksaan fisik (sheet "Prompt" B5). {PL} = nomor packing list, {TINGKAT} = tingkat pemeriksaan.
-K_TEMPLATE = 'Pemeriksaan Fisik Barang dengan tingkat pemeriksaan {TINGKAT} dari seluruh jumlah kemasan yang diberitahukan telah dilaksanakan sesuai dengan Pasal 2, Pasal 3 ayat (2), Pasal 9 ayat (1) huruf a dan ayat (2) huruf c angka 1, serta Pasal 18 ayat (1) Peraturan Menteri Keuangan Nomor 185/PMK.04/2022 tentang Pemeriksaan Pabean di Bidang Impor, dan Pasal 2, Pasal 4 ayat (3), serta Pasal 9 huruf a Peraturan Direktur Jenderal Bea dan Cukai Nomor PER-1/BC/2023 sebagaimana telah diubah dengan PER-11/BC/2024. Pemeriksaan dilakukan secara selektif berdasarkan analisis manajemen risiko terhadap barang dengan kemasan tanpa peti kemas, dengan menghitung jumlah kemasan dan mencocokkan jenis kemasan, membuka kemasan sesuai Instruksi Pemeriksaan, serta mencocokkan jumlah dan jenis barang dengan Packing List Nomor {PL} sebagaimana diatur dalam Pasal 26 huruf a, b, dan c serta Pasal 28 PMK 185/PMK.04/2022 dan Pasal 12 huruf a, b, dan c PER-1/BC/2023. Hasilnya, barang yang diperiksa sesuai dengan Packing List Nomor {PL} dalam hal jumlah, jenis, dan spesifikasi, serta tidak ditemukan barang yang tidak diberitahukan dalam Pemberitahuan Impor Barang dari Tempat Penimbunan Berikat (BC 2.5). Dengan demikian, tujuan pemeriksaan sebagaimana dimaksud dalam Pasal 3 ayat (2) huruf a, b, dan d PMK 185/PMK.04/2022 serta Pasal 2 ayat (2) PER-1/BC/2023 telah tercapai.\n\nKarena tidak ditemukan ketidaksesuaian jumlah dan/atau jenis barang, tidak terdapat dasar untuk meningkatkan pemeriksaan menjadi pemeriksaan mendalam menurut Pasal 10 ayat (2) huruf a PMK 185/PMK.04/2022 dan Pasal 10D ayat (2) huruf a PER-1/BC/2023. Hasil pemeriksaan didukung dokumentasi foto barang sebagaimana diatur dalam Pasal 29 ayat (1) huruf b PMK 185/PMK.04/2022 dan Pasal 22 PER-1/BC/2023, yang dilampirkan pada Laporan Hasil Pemeriksaan (LHP). Hasil tersebut dituangkan dalam LHP beserta kesimpulannya dan dalam Berita Acara Pemeriksaan Fisik Barang (BAP Fisik) sebagaimana diatur dalam Pasal 6 ayat (6) dan Pasal 30 PMK 185/PMK.04/2022 serta Pasal 26 ayat (2) huruf g dan Pasal 31 PER-1/BC/2023, dan direkam pada Sistem Komputer Pelayanan. Kesimpulan ini berlaku atas barang yang telah diperiksa sesuai tingkat pemeriksaan {TINGKAT}, dan tanggung jawab Pejabat Pemeriksa Fisik terbatas pada barang yang telah diperiksa sebagaimana dimaksud dalam Pasal 13 ayat (2) PER-1/BC/2023.'
+# Template kesimpulan pemeriksaan fisik (sheet "Prompt" B5). {PL} = nomor packing list, {TGL_PL} = tanggalnya, {TINGKAT} = tingkat pemeriksaan.
+K_TEMPLATE = 'Pemeriksaan Fisik Barang dengan tingkat pemeriksaan {TINGKAT} dari seluruh jumlah kemasan yang diberitahukan telah dilaksanakan sesuai dengan Pasal 2, Pasal 3 ayat (2), Pasal 9 ayat (1) huruf a dan ayat (2) huruf c angka 1, serta Pasal 18 ayat (1) Peraturan Menteri Keuangan Nomor 185/PMK.04/2022 tentang Pemeriksaan Pabean di Bidang Impor, dan Pasal 2, Pasal 4 ayat (3), serta Pasal 9 huruf a Peraturan Direktur Jenderal Bea dan Cukai Nomor PER-1/BC/2023 sebagaimana telah diubah dengan PER-11/BC/2024. Pemeriksaan dilakukan secara selektif berdasarkan analisis manajemen risiko terhadap barang dengan kemasan tanpa peti kemas, dengan menghitung jumlah kemasan dan mencocokkan jenis kemasan, membuka kemasan sesuai Instruksi Pemeriksaan, serta mencocokkan jumlah dan jenis barang dengan Packing List Nomor {PL} tanggal {TGL_PL} sebagaimana diatur dalam Pasal 26 huruf a, b, dan c serta Pasal 28 PMK 185/PMK.04/2022 dan Pasal 12 huruf a, b, dan c PER-1/BC/2023. Hasilnya, barang yang diperiksa sesuai dengan Packing List Nomor {PL} tanggal {TGL_PL} dalam hal jumlah, jenis, dan spesifikasi, serta tidak ditemukan barang yang tidak diberitahukan dalam Pemberitahuan Pabean. Dengan demikian, tujuan pemeriksaan sebagaimana dimaksud dalam Pasal 3 ayat (2) huruf a, b, dan d PMK 185/PMK.04/2022 serta Pasal 2 ayat (2) PER-1/BC/2023 telah tercapai.\n\nKarena tidak ditemukan ketidaksesuaian jumlah dan/atau jenis barang, tidak terdapat dasar untuk meningkatkan pemeriksaan menjadi pemeriksaan mendalam menurut Pasal 10 ayat (2) huruf a PMK 185/PMK.04/2022 dan Pasal 10D ayat (2) huruf a PER-1/BC/2023. Hasil pemeriksaan didukung dokumentasi foto barang sebagaimana diatur dalam Pasal 29 ayat (1) huruf b PMK 185/PMK.04/2022 dan Pasal 22 PER-1/BC/2023, yang dilampirkan pada Laporan Hasil Pemeriksaan (LHP). Hasil tersebut dituangkan dalam LHP beserta kesimpulannya dan dalam Berita Acara Pemeriksaan Fisik Barang (BAP Fisik) sebagaimana diatur dalam Pasal 6 ayat (6) dan Pasal 30 PMK 185/PMK.04/2022 serta Pasal 26 ayat (2) huruf g dan Pasal 31 PER-1/BC/2023, dan direkam pada Sistem Komputer Pelayanan. Kesimpulan ini berlaku atas barang yang telah diperiksa sesuai tingkat pemeriksaan {TINGKAT}, dan tanggung jawab Pejabat Pemeriksa Fisik terbatas pada barang yang telah diperiksa sebagaimana dimaksud dalam Pasal 13 ayat (2) PER-1/BC/2023.'
 
 # Contoh kolom "TEMPLATE URAIAN BARANG" dari sheet "contoh Output" (dipakai AI sebagai acuan gaya penulisan).
 CONTOH_URAIAN = ['Barang berupa kain tenun dobi (dobby) 60% katun 40% poliester yang dikelantang (bleach), gramasi 125 GSM (sesuai pos tarif 52102900), kode barang FGS-FAB0661, hasil produksi PT Golden Tekstil Indonesia (negara asal Indonesia), diberitahukan sebagai 60% COTTON 40% POLYESTER BLEACH, Merk: U-790213 DOBBY, Tipe: B10102_01, Ukuran: 125 GSM, Lain-lain: WHITE. Barang berbentuk kain tenun berwarna putih dengan tekstur motif kotak-kotak kecil (dobby), digulung pada roll dan dibungkus plastik bening, pada tiap roll terdapat label (Mill Ref No ABB10102-1, Style No U-790213 DOBBY, Color WHITE, Width 58" CW, P.O. PY26-MU 273, QC 24004304, Machine 03), digunakan sebagai bahan baku produk tekstil/garmen, serta dalam keadaan baik.', 'Barang berupa kain tenun 55% katun 45% rayon yang dicelup benang (yarn dyed) (sesuai pos tarif 55164300), kode barang FGS-FAB0517, hasil produksi PT Golden Tekstil Indonesia (negara asal Indonesia), diberitahukan sebagai 55% COTTON 45% RAYON, Merk: HW200708-1601 - YARN DYED, Tipe: S06772_01, Ukuran: 105 GSM, Lain-lain: FA27 00280BWNPD CC030. Barang berbentuk lembaran kain terlipat bermotif kotak-kotak kecil (gingham) berwarna cokelat tua dan merah muda, dikemas dalam 1 package berupa plastik, pada lipatan terdapat label Golden Textile Indonesia (Mill Ref 9EDS06772-1, Construction 32x30 80x52, Pattern no HW200708-1601 - YARN DYED, Color name FA27 00280BWNPD CC030, Finish Regular Finishing, Width 56" CW, Date 2026-11-17) dan tulisan tangan "55% Cotton 45% Rayon", digunakan sebagai bahan baku produk tekstil/garmen, serta dalam keadaan baik.', 'Barang berupa sisa/limbah ban (scrap tires) (sesuai pos tarif 40040000), kode barang MTI-S-01090008ID, hasil produksi PT Matahari Tire Indonesia (negara asal Indonesia), diberitahukan sebagai SCRAP TIRES, Merk: -, Tipe: -, Ukuran: -, Lain-lain: -. Barang berbentuk ban luar afkir berwarna hitam berbagai ukuran, antara lain bertulisan GOODRIDE All Season Elite 185/65R15 92H dan HERCULES 275/70R22.5 ALL STEEL RADIAL, sebagian ditandai pita merah, tulisan tangan (misalnya "NG") dan disayat/dipotong pada dinding ban, diangkut tanpa kemasan (unpackage) melalui jalur darat, digunakan sebagai scrap (sesuai Kontrak Scrap), serta dalam keadaan rusak.', 'Barang berupa ban pneumatik baru dari karet untuk bus atau truk (sesuai pos tarif 40112090), kode barang BG-ID11.00R20-SET2, hasil produksi PT Matahari Tire Indonesia (negara asal Indonesia), diberitahukan sebagai ID11.00R20, Merk: -, Tipe: -, Ukuran: -, Lain-lain: -. Barang berbentuk ban luar berwarna hitam berukuran 11.00R20, bermerek Golden Crown pola CB972, bertulisan "ALL STEEL RADIAL" dan "REGROOVABLE", dikemas tanpa pembungkus dengan disusun bertumpuk (nested), digunakan sebagai ban kendaraan angkutan berat, serta dalam keadaan baik.', 'Barang berupa sepeda BMX tanpa motor (sesuai pos tarif 87120090), kode barang CBN3002125-2000, hasil produksi PT Roda Maju Bahagia (negara asal Indonesia), diberitahukan sebagai COYOTE BMX NEON 300 2.125 20, Merk: -, Tipe: -, Ukuran: -, Lain-lain: -. Barang berbentuk sepeda BMX berwarna abu-abu dengan roda berukuran 20 inci (ban 2.125) yang dalam keadaan terpisah dari rangka, dikemas dalam 1 package berupa kardus dengan label (COYOTE, BF0439, K-BF, NEON 300 2.125 20", GREY, BMX), bagian sepeda dilindungi busa, karton, dan bubble wrap serta diikat dengan kabel tie, digunakan sebagai alat transportasi/olahraga, serta dalam keadaan baik.']
@@ -443,7 +443,7 @@ ATURAN:
 PETUNJUK MEMBACA BC 2.5 (Pemberitahuan Impor Barang dari Tempat Penimbunan Berikat), halaman depan:
 - Kotak "D. DIISI OLEH BEA DAN CUKAI": "Nomor Pendaftaran" (6 angka) dan "Tanggal" menjadi nomor_dokumen dan tanggal_dokumen. "Nomor Pengajuan" di kiri atas (angka panjang) BUKAN nomor_dokumen.
 - Kotak "B. DATA PEMBERITAHUAN - PENYELENGGARA/PENGUSAHA TPB": butir 2 "Nama" adalah nama Pengusaha TPB, itulah nama_perusahaan. Alamat kawasan (butir 3) bukan nama perusahaan; "Pemilik Barang" dan "Penerima Barang" juga bukan. Bila stempel atau bagian "C. Pengesahan Pengusaha TPB" memuat bentuk badan usaha (PT, CV) yang tidak tertulis pada butir 2, tulis nama lengkap dengan bentuk badan usaha itu.
-- Butir 14 "Invoice" dan butir 15 "Packing List": nomor_packing_list adalah nomor pada butir 15 (bukan invoice).
+- Butir 14 "Invoice" dan butir 15 "Packing List": nomor_packing_list adalah nomor pada butir 15 (bukan invoice) dan tanggal_packing_list adalah tanggal pada butir 15 itu (format DD-MM-YYYY). Bila tanggalnya tidak tertulis di butir 15, ambil dari dokumen packing list dengan nomor yang sama. Jangan memakai tanggal invoice atau tanggal pendaftaran; bila tidak ada, isi null.
 - Butir 27 "Jumlah, Jenis dan Merek Kemasan" (mis. "15 ROLL, -") menjadi kemasan_total. Butir 30 "Berat Bersih (Kg)" menjadi berat_bersih_total_kg.
 - Angka pada BC 2.5 memakai titik sebagai desimal dan koma sebagai pemisah ribuan: 1,618.9500 berarti 1618.95 dan 308.4100 berarti 308.41.
 - Tabel barang (butir 31-36). Bila dokumen hanya memuat 1 seri barang, seluruh detailnya ada di halaman depan pada baris tabel itu: "Pos Tarif/HS", "Kode Brg", uraian (komposisi, Merk, Tipe, Ukuran, Lain-lain), "Kategori", "Kondisi", serta kolom jumlah ("Sat.": jumlah dan satuan, mis. 1,618.9500 MTR (METRE)) beserta "Berat Bersih". Tulis satuan hanya kodenya (MTR).
@@ -455,6 +455,7 @@ Keluarkan HANYA satu objek JSON (tanpa teks lain, tanpa tanda ```) dengan bentuk
   "tanggal_dokumen": "17-11-2026",
   "nama_perusahaan": "PT CONTOH INDONESIA",
   "nomor_packing_list": "ABC123",
+  "tanggal_packing_list": "15-11-2026",
   "kemasan_total": {"jumlah": 15, "jenis": "ROLL"},
   "berat_bersih_total_kg": 308.4,
   "seri_barang": [
@@ -561,7 +562,8 @@ def ekstrak(agen, ocr: list[dict], gambar: list[dict], p: Pengaturan) -> tuple[d
                 kosong_lama = data.get(k) in (None, "", [])
             if kosong_lama and data2.get(k) not in (None, "", []):
                 data[k] = data2[k]
-        for kunci in ("nomor_dokumen", "tanggal_dokumen", "nama_perusahaan", "nomor_packing_list"):
+        for kunci in ("nomor_dokumen", "tanggal_dokumen", "nama_perusahaan", "nomor_packing_list",
+                      "tanggal_packing_list"):
             if not _teks(data.get(kunci)) and _teks(data2.get(kunci)):
                 data[kunci] = data2[kunci]
         if not _kosong_tabel(data):       # tabel berhasil dipulihkan: buang catatan 'tidak terbaca' dari percobaan pertama
@@ -667,10 +669,12 @@ def rumus_barang(hit: dict, kemasan: int) -> dict:
     return {"barang_periksa": rumus or teks, "bp_tampil": teks, "bp_fmt": fmt, "kgm": kgm}
 
 
-def susun_kesimpulan(nomor_pl: str, tingkat: int) -> str:
-    if not nomor_pl.strip():
+def susun_kesimpulan(nomor_pl: str, tanggal_pl: str, tingkat: int) -> str:
+    """Kosong bila nomor atau tanggal packing list belum ada, agar kalimat tidak jadi bolong."""
+    if not nomor_pl.strip() or not tanggal_pl.strip():
         return ""
-    return K_TEMPLATE.replace("{PL}", nomor_pl.strip()).replace("{TINGKAT}", TINGKAT_TEKS.get(tingkat, TINGKAT_TEKS[10]))
+    return (K_TEMPLATE.replace("{PL}", nomor_pl.strip()).replace("{TGL_PL}", tanggal_pl.strip())
+            .replace("{TINGKAT}", TINGKAT_TEKS.get(tingkat, TINGKAT_TEKS[10])))
 
 
 def _tgl_valid(s: str) -> str:
@@ -705,6 +709,7 @@ def hitung_baris(data: dict, p: Pengaturan) -> tuple[dict, list[str]]:
         "tgl_dok": _tgl_valid(data.get("tanggal_dokumen")),
         "perusahaan": _teks(data.get("nama_perusahaan")),
         "nomor_pl": _teks(data.get("nomor_packing_list")),
+        "tgl_pl": _tgl_valid(data.get("tanggal_packing_list")),
         "tingkat": p.tingkat, "k_auto": True,
         "uraian": "", "kesimpulan": "", "kemasan_periksa": None, "barang_periksa": "", "bp_tampil": "", "bp_fmt": None,
         "kemasan_total": "", "barang_total": "", "kgm": None, "_fokus": None, "_hit": None,
@@ -717,10 +722,12 @@ def hitung_baris(data: dict, p: Pengaturan) -> tuple[dict, list[str]]:
         w.append("Tanggal dokumen tidak ditemukan.")
     if not baris["perusahaan"]:
         w.append("Nama perusahaan tidak ditemukan.")
-    if not baris["nomor_pl"]:
-        w.append("Nomor packing list tidak ditemukan, jadi kolom kesimpulan belum bisa disusun. Isi nomornya di tab Koreksi.")
+    kurang = [n for n, k in (("Nomor", "nomor_pl"), ("Tanggal", "tgl_pl")) if not baris[k]]
+    if kurang:
+        w.append(f"{' dan '.join(kurang)} packing list tidak ditemukan, jadi kolom kesimpulan belum bisa disusun. "
+                 "Lengkapi di tab Koreksi.")
     else:
-        baris["kesimpulan"] = susun_kesimpulan(baris["nomor_pl"], p.tingkat)
+        baris["kesimpulan"] = susun_kesimpulan(baris["nomor_pl"], baris["tgl_pl"], p.tingkat)
     if p.tingkat != 10:
         w.append("Template kesimpulan baku hanya untuk tingkat pemeriksaan 10%. Pasal pada kolom kesimpulan untuk 30% "
                  "belum diverifikasi; periksa sebelum dipakai.")
@@ -995,6 +1002,17 @@ def aksi_berkas(baris: list[dict], aksi) -> tuple[str, dict] | None:
     return None
 
 
+def aksi_berkas_semua(baris: list[dict], aksi) -> list[dict] | None:
+    """Validasi klik sel file dokumentasi ({'aksi':'berkas_semua','id'}): kembalikan meta semua file pada baris itu,
+    berurutan seperti di sel. Hanya baris yang ada di sheet yang bisa diambil."""
+    if not isinstance(aksi, dict) or aksi.get("aksi") != "berkas_semua":
+        return None
+    for b in baris:
+        if b.get("id") == aksi.get("id"):
+            return list(b.get("berkas") or [])
+    return None
+
+
 def nilai_tampil(b: dict, kunci: str) -> str:
     if kunci == "dokumentasi":
         return "; ".join(f"{SLOT_RINGKAS.get(f.get('slot'), '')}: {f.get('nama', '')}".strip(": ") for f in b.get("berkas") or [])
@@ -1116,9 +1134,9 @@ def _html_berkas(b: dict) -> str:
         return '<span class="xs-bk-kosong">tidak ada file</span>'
     item = []
     for f in daftar:
-        ikon = (f'<img class="xs-mini" src="data:image/jpeg;base64,{f["mini"]}" alt="" title="Lihat">' if f.get("mini")
-                else '<span class="xs-pdf" title="Lihat">PDF</span>' if f.get("mime") == "application/pdf"
-                else f'<span class="xs-pdf" title="Lihat">{H.escape((Path(f.get("nama", "")).suffix[1:].upper()[:4]) or "FILE")}</span>')
+        ikon = (f'<img class="xs-mini" src="data:image/jpeg;base64,{f["mini"]}" alt="" title="Klik untuk mengunduh semua file">' if f.get("mini")
+                else '<span class="xs-pdf" title="Klik untuk mengunduh semua file">PDF</span>' if f.get("mime") == "application/pdf"
+                else f'<span class="xs-pdf" title="Klik untuk mengunduh semua file">{H.escape((Path(f.get("nama", "")).suffix[1:].upper()[:4]) or "FILE")}</span>')
         nama = H.escape(f.get("nama", ""), quote=True)
         label = SLOT_RINGKAS.get(f.get("slot"), "")
         item.append(
@@ -1128,7 +1146,7 @@ def _html_berkas(b: dict) -> str:
             '<button type="button" class="xs-bk-unduh">Unduh</button></span></div>')
     awal = min((f.get("dibuat") or time.time()) for f in daftar)
     sisa = max(0, math.ceil((awal + MASA_SIMPAN_HARI * 86400 - time.time()) / 86400))
-    return f'<div class="xs-bk-daftar">{"".join(item)}</div><div class="xs-bk-sisa">tersimpan {len(daftar)} file, sisa {sisa} hari</div>'
+    return f'<div class="xs-bk-daftar">{"".join(item)}</div><div class="xs-bk-sisa">tersimpan {len(daftar)} file, sisa {sisa} hari &middot; klik sel untuk unduh semua</div>'
 
 
 def _sel(b: dict, kunci: str, jenis: str, kosong: set[str]) -> str:
@@ -1194,7 +1212,7 @@ def html_sheet(baris: list[dict], tinggi: str | None = None, id_nama: str = "Has
     </table>
   </div>
   <div class="xs-bawah"><span class="xs-tab">{H.escape(id_nama)}</span><span class="xs-status">{status}</span>
-  <span class="xs-legenda"><i></i> kuning = kosong &nbsp;&middot;&nbsp; klik sel untuk menyalin &nbsp;&middot;&nbsp; klik kolom V/X untuk mencentang (V, lalu X, lalu kosong)</span></div>
+  <span class="xs-legenda"><i></i> kuning = kosong &nbsp;&middot;&nbsp; klik sel untuk menyalin &nbsp;&middot;&nbsp; klik file dokumentasi untuk mengunduh semua &nbsp;&middot;&nbsp; klik kolom V/X untuk mencentang (V, lalu X, lalu kosong)</span></div>
 </div>""")
 
 
@@ -1226,12 +1244,13 @@ table.xs td.terbuka .xs-tombol::after{content:"\\25B4  ringkas";}
 .xs-bawah{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:7px 12px;background:#F4F6FA;border-top:1px solid #DDE2EB;font:12px Arial,sans-serif;color:#5B6577;}
 .xs-tab{background:#fff;border:1px solid #BFC6D4;border-bottom:3px solid #0E7A43;border-radius:6px 6px 0 0;padding:3px 14px;font-weight:700;color:#0E5A33;}
 .xs-legenda i{display:inline-block;width:11px;height:11px;background:#FFF1C9;border:1px solid #E2C46E;vertical-align:-1px;margin-right:4px;}
-table.xs td.xs-berkas{cursor:default;padding:5px 6px;}
+table.xs td.xs-berkas{cursor:pointer;padding:5px 6px;}
+table.xs td.xs-berkas:hover{background:#FFF4E2;}
 table.xs .xs-bk-daftar{max-height:200px;overflow:auto;}
 table.xs .xs-bk{display:flex;align-items:center;gap:7px;padding:3px 0;border-bottom:1px solid #EEF1F6;}
 table.xs .xs-bk:last-child{border-bottom:none;}
-table.xs .xs-mini{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid #DDE2EB;cursor:zoom-in;flex:0 0 auto;}
-table.xs .xs-pdf{width:34px;height:34px;border-radius:6px;background:#FDE8E4;color:#B3321F;font-weight:800;font-size:10px;display:flex;align-items:center;justify-content:center;cursor:zoom-in;flex:0 0 auto;}
+table.xs .xs-mini{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid #DDE2EB;flex:0 0 auto;}
+table.xs .xs-pdf{width:34px;height:34px;border-radius:6px;background:#FDE8E4;color:#B3321F;font-weight:800;font-size:10px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;}
 table.xs .xs-bk-nama{flex:1 1 auto;min-width:0;font-size:11.5px;line-height:1.3;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 table.xs .xs-bk-nama b{display:block;font-size:10px;font-weight:700;color:#C9622A;letter-spacing:.04em;text-transform:uppercase;}
 table.xs .xs-bk-aksi{display:flex;gap:4px;flex:0 0 auto;}
@@ -1342,6 +1361,23 @@ __CSS__
       aksi: "berkas", mode: mode, fid: fid, seq: Date.now() * 1000 + (hitung % 1000)}});
     info(mode === "lihat" ? "Membuka" : "Menyiapkan unduhan", nama);
   }
+  function kirimSemua(id) {                          // klik sel dokumentasi: unduh semua file pada sel itu
+    hitung += 1;
+    kirim("streamlit:setComponentValue", {dataType: "json", value: {
+      aksi: "berkas_semua", id: id, seq: Date.now() * 1000 + (hitung % 1000)}});
+    info("Menyiapkan unduhan", "semua file di sel ini");
+  }
+  var JEDA_UNDUH = 600;                              // ms antar file; terlalu cepat membuat peramban membatalkan sebagian unduhan
+  function unduhBerurutan(daftar) {
+    var i = 0, total = daftar.length;
+    (function berikut() {
+      if (i >= total) { info("Selesai mengunduh", total + " file"); return; }
+      var f = daftar[i++], url = URL.createObjectURL(dariB64(f.b64, f.mime));
+      unduhUrl(url, f.nama); info("Mengunduh " + i + " dari " + total, f.nama);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      setTimeout(berikut, JEDA_UNDUH);
+    })();
+  }
   function dariB64(b64, mime) {
     var bin = atob(b64), n = bin.length, u8 = new Uint8Array(n);
     for (var i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
@@ -1383,6 +1419,12 @@ __CSS__
   }
   function tangani(m) {
     if (m.mode === "galat") { info(m.pesan || "File tidak tersedia", ""); return; }
+    if (m.mode === "unduh_semua") {
+      var ada = m.berkas || [];
+      if (!ada.length) { info(m.pesan || "Tidak ada file untuk diunduh", ""); return; }
+      if (m.pesan) info(m.pesan, "");
+      unduhBerurutan(ada); return;
+    }
     var url = URL.createObjectURL(dariB64(m.b64, m.mime));
     if (m.mode === "unduh") {
       unduhUrl(url, m.nama); info("Mengunduh", m.nama);
@@ -1414,11 +1456,17 @@ __CSS__
     if (bk) {                                        // tombol Lihat / Unduh pada sel file dokumentasi
       var fid = parseInt(bk.getAttribute("data-fid"), 10), nm = bk.getAttribute("data-nama") || "";
       if (t.closest(".xs-bk-unduh")) kirimBerkas("unduh", fid, nm);
-      else if (t.closest(".xs-bk-lihat") || t.closest(".xs-mini") || t.closest(".xs-pdf")) kirimBerkas("lihat", fid, nm);
+      else if (t.closest(".xs-bk-lihat")) kirimBerkas("lihat", fid, nm);
+      else { kirimSemua(parseInt(bk.closest("td").getAttribute("data-id"), 10)); }
       return;
     }
     var td = t.closest("td");
-    if (!td || td.classList.contains("xs-kosong") || td.classList.contains("xs-berkas")) return;
+    if (td && td.classList.contains("xs-berkas")) {  // bagian mana pun dari sel dokumentasi (selain tombol Lihat/Unduh satuan)
+      if (!td.querySelector(".xs-bk")) { info("Tidak ada file di sel ini", ""); return; }
+      kirimSemua(parseInt(td.getAttribute("data-id"), 10));
+      return;
+    }
+    if (!td || td.classList.contains("xs-kosong")) return;
     if (t.closest(".xs-tombol")) { td.classList.toggle("terbuka"); return; }
     if (td.classList.contains("xs-cek")) { siklus(td); return; }
     var teks = td.getAttribute("data-salin");
