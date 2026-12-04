@@ -39,9 +39,9 @@ _SKEMA_SQLITE = [
     "nama TEXT, mime TEXT, ukuran INTEGER, mini TEXT, data BLOB, dibuat REAL NOT NULL)",
     f"CREATE INDEX IF NOT EXISTS {PREFIKS}berkas_baris ON {PREFIKS}berkas (baris_id)",
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}pengguna (id INTEGER PRIMARY KEY AUTOINCREMENT, nip TEXT NOT NULL UNIQUE, "
-    "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pengguna', "
+    "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pegawai', "
     "status TEXT NOT NULL DEFAULT 'menunggu', gagal INTEGER NOT NULL DEFAULT 0, terkunci_sampai REAL NOT NULL DEFAULT 0, "
-    "dibuat REAL NOT NULL, masuk_terakhir REAL)",
+    "dibuat REAL NOT NULL, masuk_terakhir REAL, whatsapp TEXT)",
 ]
 _SKEMA_POSTGRES = [
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}baris (id BIGSERIAL PRIMARY KEY, isi TEXT NOT NULL, "
@@ -50,9 +50,9 @@ _SKEMA_POSTGRES = [
     "nama TEXT, mime TEXT, ukuran INTEGER, mini TEXT, data BYTEA, dibuat DOUBLE PRECISION NOT NULL)",
     f"CREATE INDEX IF NOT EXISTS {PREFIKS}berkas_baris ON {PREFIKS}berkas (baris_id)",
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}pengguna (id BIGSERIAL PRIMARY KEY, nip TEXT NOT NULL UNIQUE, "
-    "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pengguna', "
+    "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pegawai', "
     "status TEXT NOT NULL DEFAULT 'menunggu', gagal INTEGER NOT NULL DEFAULT 0, terkunci_sampai DOUBLE PRECISION NOT NULL DEFAULT 0, "
-    "dibuat DOUBLE PRECISION NOT NULL, masuk_terakhir DOUBLE PRECISION)",
+    "dibuat DOUBLE PRECISION NOT NULL, masuk_terakhir DOUBLE PRECISION, whatsapp TEXT)",
 ]
 _KOLOM_META = "id, baris_id, slot, nama, mime, ukuran, mini, dibuat"     # tanpa 'data' agar ringan
 
@@ -111,15 +111,43 @@ class Penyimpanan:
     def _siapkan(self) -> None:
         for sql in (_SKEMA_SQLITE if self.jenis == "sqlite" else _SKEMA_POSTGRES):
             self._q(sql)
+        self._migrasi()
+
+    def _tambah_kolom(self, tabel: str, kolom: str, tipe: str) -> None:
+        if self.jenis == "postgresql":
+            self._q(f"ALTER TABLE {tabel} ADD COLUMN IF NOT EXISTS {kolom} {tipe}")
+            return
+        ada = [r["name"] for r in self._q(f"PRAGMA table_info({tabel})", (), "semua")]
+        if kolom not in ada:
+            self._q(f"ALTER TABLE {tabel} ADD COLUMN {kolom} {tipe}")
+
+    def _migrasi(self) -> None:
+        """Tambah kolom `pemilik` (NIP pembuat baris) pada database lama, lalu isi untuk baris lama dari data 'oleh' di dalamnya.
+        Baris lama tanpa data pembuat tidak punya pemilik, jadi hanya terlihat oleh admin."""
+        tabel = f"{PREFIKS}baris"
+        self._tambah_kolom(tabel, "pemilik", "TEXT")
+        # akun: kolom WhatsApp, dan peran lama 'pengguna' menjadi 'pegawai' (peran sekarang: admin | pegawai | jasa)
+        self._tambah_kolom(f"{PREFIKS}pengguna", "whatsapp", "TEXT")
+        self._q(f"UPDATE {PREFIKS}pengguna SET peran = 'pegawai' WHERE peran = 'pengguna'")
+        self._q(f"CREATE INDEX IF NOT EXISTS {tabel}_pemilik ON {tabel} (pemilik)")
+        for r in self._q(f"SELECT id, isi FROM {tabel} WHERE pemilik IS NULL", (), "semua"):
+            try:
+                m = re.search(r"\((\d{6,})\)\s*$", str(json.loads(r["isi"]).get("oleh") or ""))
+            except (ValueError, AttributeError):
+                m = None
+            if m:
+                self._q(f"UPDATE {tabel} SET pemilik = ? WHERE id = ?", (m.group(1), r["id"]))
 
     @staticmethod
     def _kamus(r) -> dict:
         return {k: r[k] for k in r.keys()}
 
     # ------------------------------------------------------------------ baris sheet
-    def simpan_baris(self, isi: str) -> int:
+    def simpan_baris(self, isi: str, pemilik: str = "") -> int:
+        """`pemilik` = NIP akun pembuat baris; hanya pemilik (dan admin) yang melihat baris ini di sheet."""
         t = time.time()
-        r = self._q(f"INSERT INTO {PREFIKS}baris (isi, dibuat, diubah) VALUES (?, ?, ?) RETURNING id", (isi, t, t), "satu")
+        r = self._q(f"INSERT INTO {PREFIKS}baris (isi, dibuat, diubah, pemilik) VALUES (?, ?, ?, ?) RETURNING id",
+                    (isi, t, t, pemilik or None), "satu")
         return int(r["id"])
 
     def perbarui_baris(self, id_: int, isi: str) -> None:
@@ -129,12 +157,21 @@ class Penyimpanan:
         self._q(f"DELETE FROM {PREFIKS}berkas WHERE baris_id = ?", (id_,))
         self._q(f"DELETE FROM {PREFIKS}baris WHERE id = ?", (id_,))
 
-    def hapus_semua(self) -> None:
-        self._q(f"DELETE FROM {PREFIKS}berkas")
-        self._q(f"DELETE FROM {PREFIKS}baris")
+    def hapus_semua(self, pemilik: str | None = None) -> None:
+        """pemilik=None: hapus semua baris (admin). Selain itu: hanya baris milik NIP tersebut."""
+        if pemilik is None:
+            self._q(f"DELETE FROM {PREFIKS}berkas")
+            self._q(f"DELETE FROM {PREFIKS}baris")
+            return
+        self._q(f"DELETE FROM {PREFIKS}berkas WHERE baris_id IN (SELECT id FROM {PREFIKS}baris WHERE pemilik = ?)", (pemilik,))
+        self._q(f"DELETE FROM {PREFIKS}baris WHERE pemilik = ?", (pemilik,))
 
-    def muat_baris(self) -> list[dict]:
-        r = self._q(f"SELECT id, isi, dibuat FROM {PREFIKS}baris ORDER BY id", (), "semua")
+    def muat_baris(self, pemilik: str | None = None) -> list[dict]:
+        """pemilik=None: semua baris (admin). Selain itu: hanya baris milik NIP tersebut."""
+        if pemilik is None:
+            r = self._q(f"SELECT id, isi, dibuat FROM {PREFIKS}baris ORDER BY id", (), "semua")
+        else:
+            r = self._q(f"SELECT id, isi, dibuat FROM {PREFIKS}baris WHERE pemilik = ? ORDER BY id", (pemilik,), "semua")
         return [self._kamus(x) for x in r]
 
     # ------------------------------------------------------------------ berkas dokumentasi
@@ -175,9 +212,15 @@ class Penyimpanan:
         self._q(f"DELETE FROM {PREFIKS}baris WHERE dibuat < ?", (batas,))
         self._q(f"DELETE FROM {PREFIKS}berkas WHERE baris_id NOT IN (SELECT id FROM {PREFIKS}baris)")
 
-    def ringkas(self) -> dict:
-        n_baris = self._q(f"SELECT COUNT(*) AS n FROM {PREFIKS}baris", (), "satu")["n"]
-        r = self._q(f"SELECT COUNT(*) AS n, COALESCE(SUM(ukuran), 0) AS total FROM {PREFIKS}berkas", (), "satu")
+    def ringkas(self, pemilik: str | None = None) -> dict:
+        """Jumlah baris dan file; pemilik=None menghitung semuanya (admin)."""
+        if pemilik is None:
+            n_baris = self._q(f"SELECT COUNT(*) AS n FROM {PREFIKS}baris", (), "satu")["n"]
+            r = self._q(f"SELECT COUNT(*) AS n, COALESCE(SUM(ukuran), 0) AS total FROM {PREFIKS}berkas", (), "satu")
+        else:
+            n_baris = self._q(f"SELECT COUNT(*) AS n FROM {PREFIKS}baris WHERE pemilik = ?", (pemilik,), "satu")["n"]
+            r = self._q(f"SELECT COUNT(*) AS n, COALESCE(SUM(ukuran), 0) AS total FROM {PREFIKS}berkas "
+                        f"WHERE baris_id IN (SELECT id FROM {PREFIKS}baris WHERE pemilik = ?)", (pemilik,), "satu")
         return {"jenis": self.jenis, "baris": int(n_baris), "berkas": int(r["n"]), "byte": int(r["total"])}
 
 

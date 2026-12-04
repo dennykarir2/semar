@@ -1,10 +1,14 @@
 """
 Akun pengguna SEMAR: pendaftaran, masuk (login), persetujuan admin, dan pengelolaan akun.
 
-  - Pengguna masuk dengan NIP (18 digit) dan kata sandi.
-  - Pendaftaran meminta: Nama, NIP, Jabatan, Satker, Seksi, dan kata sandi. Akun baru berstatus "menunggu" sampai admin
-    menyetujuinya. Admin pertama ditentukan oleh SEMAR_ADMIN_NIP (di server), atau pendaftar pertama bila dijalankan di
-    komputer sendiri.
+  - Tiga jenis akun (peran):
+      admin   : semua halaman, tanpa batas.
+      pegawai : Pegawai BC. Halaman Dashboard, Semar (chat), dan Pemeriksaan Barang. Masuk dengan NIP (18 digit).
+      jasa    : Pengguna Jasa. Hanya halaman Semar (chat). Masuk dengan NIK (16 digit) karena tidak punya NIP.
+  - Pendaftaran Pegawai BC meminta: Nama, NIP, Jabatan, Satker, Seksi, nomor WhatsApp, dan kata sandi.
+    Pendaftaran Pengguna Jasa meminta: Nama, NIK, nomor WhatsApp, dan kata sandi.
+  - Akun baru berstatus "menunggu" sampai admin menyetujuinya. Admin pertama ditentukan oleh SEMAR_ADMIN_NIP (di server),
+    atau pendaftar Pegawai BC pertama bila dijalankan di komputer sendiri.
   - Kata sandi disimpan sebagai hash PBKDF2-SHA256 dengan garam acak (tidak pernah sebagai teks).
   - 5 kali salah berturut-turut mengunci akun selama 15 menit.
 
@@ -28,8 +32,18 @@ MAKS_GAGAL = 5
 KUNCI_MENIT = 15
 MIN_SANDI = 8
 PANJANG_NIP = 18
+PANJANG_NIK = 16
+PERAN_ADMIN, PERAN_PEGAWAI, PERAN_JASA = "admin", "pegawai", "jasa"
+PERAN = (PERAN_ADMIN, PERAN_PEGAWAI, PERAN_JASA)
+LABEL_PERAN = {PERAN_ADMIN: "Admin", PERAN_PEGAWAI: "Pegawai BC", PERAN_JASA: "Pengguna Jasa"}
+# halaman yang boleh dibuka tiap peran (nama halaman sama dengan di app_web.py)
+HALAMAN_PERAN = {
+    PERAN_ADMIN: ("Dashboard", "Semar", "Pemeriksaan Barang", "Pengguna"),
+    PERAN_PEGAWAI: ("Dashboard", "Semar", "Pemeriksaan Barang"),
+    PERAN_JASA: ("Semar",),
+}
 TABEL = f"{PREFIKS}pengguna"
-KOLOM_PUBLIK = "id, nip, nama, jabatan, satker, seksi, peran, status, dibuat, masuk_terakhir"
+KOLOM_PUBLIK = "id, nip, nama, jabatan, satker, seksi, peran, status, dibuat, masuk_terakhir, whatsapp"
 
 
 # ===========================================================================
@@ -71,24 +85,59 @@ def sandi_sementara() -> str:
 # Validasi
 # ===========================================================================
 def bersihkan_nip(teks: str) -> str:
-    """Ambil angkanya saja ('19900101 201501 1 001' -> '199001012015011001')."""
+    """Ambil angkanya saja ('19900101 201501 1 001' -> '199001012015011001'). Dipakai juga untuk NIK."""
     return re.sub(r"\D", "", teks or "")
+
+
+def label_id(jenis: str) -> str:
+    return "NIK" if jenis == PERAN_JASA else "NIP"
+
+
+def normalisasi_wa(teks: str) -> str:
+    """Nomor WhatsApp dalam bentuk 62xxxxxxxxxx ('0812-3456-7890', '+62 812 3456 7890', '812...' -> '6281234567890')."""
+    d = re.sub(r"\D", "", teks or "")
+    if d.startswith("620"):
+        d = "62" + d[3:]
+    elif d.startswith("0"):
+        d = "62" + d[1:]
+    elif d.startswith("8"):
+        d = "62" + d
+    return d
+
+
+def wa_valid(d: str) -> bool:
+    """Nomor seluler Indonesia: 62 + 8 + 7 sampai 12 angka."""
+    return re.fullmatch(r"628\d{7,12}", d or "") is not None
+
+
+def tampil_wa(d: str) -> str:
+    return f"+{d}" if d else "-"
 
 
 def _spasi(teks: str) -> str:
     return re.sub(r"\s+", " ", teks or "").strip()
 
 
-def validasi_daftar(nama: str, nip: str, jabatan: str, satker: str, seksi: str, sandi: str, ulang: str) -> list[str]:
+def validasi_daftar(nama: str, nip: str, jabatan: str, satker: str, seksi: str, sandi: str, ulang: str,
+                    jenis: str = PERAN_PEGAWAI, whatsapp: str = "") -> list[str]:
+    """jenis: 'pegawai' (NIP 18 digit; Jabatan, Satker, Seksi wajib) atau 'jasa' (NIK 16 digit). Nomor WhatsApp wajib untuk keduanya."""
     galat = []
+    if jenis not in (PERAN_PEGAWAI, PERAN_JASA):
+        return ["Jenis akun tidak dikenal."]
     if len(_spasi(nama)) < 3:
         galat.append("Nama wajib diisi.")
     n = bersihkan_nip(nip)
-    if len(n) != PANJANG_NIP:
-        galat.append(f"NIP harus {PANJANG_NIP} digit (terisi {len(n)} digit).")
-    for label, v in (("Jabatan", jabatan), ("Satker", satker), ("Seksi", seksi)):
-        if not _spasi(v):
-            galat.append(f"{label} wajib diisi.")
+    panjang = PANJANG_NIK if jenis == PERAN_JASA else PANJANG_NIP
+    if len(n) != panjang:
+        galat.append(f"{label_id(jenis)} harus {panjang} digit (terisi {len(n)} digit).")
+    if jenis == PERAN_PEGAWAI:
+        for label, v in (("Jabatan", jabatan), ("Satker", satker), ("Seksi", seksi)):
+            if not _spasi(v):
+                galat.append(f"{label} wajib diisi.")
+    if not (whatsapp or "").strip():
+        galat.append("Nomor WhatsApp wajib diisi.")
+    elif not wa_valid(normalisasi_wa(whatsapp)):
+        galat.append("Nomor WhatsApp tidak valid. Tulis nomor seluler Indonesia, mis. 081234567890.")
     if len(sandi) < MIN_SANDI:
         galat.append(f"Kata sandi minimal {MIN_SANDI} karakter.")
     elif n and n in sandi:
@@ -122,27 +171,35 @@ class Akun:
 
     # ------------------------------------------------------------------ daftar
     def daftar(self, nama: str, nip: str, jabatan: str, satker: str, seksi: str, sandi: str, ulang: str,
-               admin_nip: str = "", online: bool = False) -> tuple[bool, str, str]:
-        """Daftarkan akun. Mengembalikan (berhasil, pesan, status). status: 'aktif' | 'menunggu' | ''."""
-        galat = validasi_daftar(nama, nip, jabatan, satker, seksi, sandi, ulang)
+               admin_nip: str = "", online: bool = False, jenis: str = PERAN_PEGAWAI,
+               whatsapp: str = "") -> tuple[bool, str, str]:
+        """Daftarkan akun. `nip` berisi NIP (jenis 'pegawai') atau NIK (jenis 'jasa').
+        Mengembalikan (berhasil, pesan, status). status: 'aktif' | 'menunggu' | ''."""
+        galat = validasi_daftar(nama, nip, jabatan, satker, seksi, sandi, ulang, jenis, whatsapp)
         if galat:
             return False, " ".join(galat), ""
         n = bersihkan_nip(nip)
+        wa = normalisasi_wa(whatsapp)
+        label = label_id(jenis)
         admin_nip = bersihkan_nip(admin_nip)
         if online and not admin_nip:
             return False, "Pendaftaran belum dibuka: admin belum ditentukan (SEMAR_ADMIN_NIP di Secrets).", ""
         if self._satu(n) is not None:
-            return False, "NIP ini sudah terdaftar. Silakan masuk, atau hubungi admin bila lupa kata sandi.", ""
+            return False, f"{label} ini sudah terdaftar. Silakan masuk, atau hubungi admin bila lupa kata sandi.", ""
         pertama = self.jumlah_pengguna() == 0
-        admin = (admin_nip != "" and n == admin_nip) or (not online and pertama)
-        peran, status = ("admin", "aktif") if admin else ("pengguna", "menunggu")
+        # admin hanya bisa berasal dari pendaftaran Pegawai BC (punya NIP)
+        admin = jenis == PERAN_PEGAWAI and ((admin_nip != "" and n == admin_nip) or (not online and pertama))
+        peran, status = (PERAN_ADMIN, "aktif") if admin else (jenis, "menunggu")
+        if jenis == PERAN_JASA:
+            jabatan = satker = seksi = ""
         try:
-            self.db._q(f"INSERT INTO {TABEL} (nip, nama, jabatan, satker, seksi, sandi, peran, status, dibuat) "
-                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (n, _spasi(nama), _spasi(jabatan), _spasi(satker), _spasi(seksi), hash_sandi(sandi), peran, status, time.time()))
-        except Exception:        # noqa: BLE001  (NIP ganda pada pendaftaran serentak, dst.)
+            self.db._q(f"INSERT INTO {TABEL} (nip, nama, jabatan, satker, seksi, sandi, peran, status, dibuat, whatsapp) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (n, _spasi(nama), _spasi(jabatan), _spasi(satker), _spasi(seksi), hash_sandi(sandi), peran, status,
+                        time.time(), wa))
+        except Exception:        # noqa: BLE001  (NIP/NIK ganda pada pendaftaran serentak, dst.)
             if self._satu(n) is not None:
-                return False, "NIP ini sudah terdaftar.", ""
+                return False, f"{label} ini sudah terdaftar.", ""
             raise
         if admin:
             return True, "Akun admin dibuat dan langsung aktif. Silakan masuk.", status
@@ -152,7 +209,7 @@ class Akun:
     def masuk(self, nip: str, sandi: str) -> tuple[dict | None, str]:
         """Periksa NIP dan kata sandi. Mengembalikan (pengguna atau None, pesan galat)."""
         n = bersihkan_nip(nip)
-        umum = "NIP atau kata sandi salah."
+        umum = "NIP/NIK atau kata sandi salah."
         u = self._satu(n) if n else None
         if u is None:
             cek_sandi(sandi, _hash_palsu())
@@ -173,7 +230,7 @@ class Akun:
         if u["status"] != "aktif":
             return None, "Akun Anda dinonaktifkan. Hubungi admin."
         self.db._q(f"UPDATE {TABEL} SET gagal = 0, terkunci_sampai = 0, masuk_terakhir = ? WHERE id = ?", (sekarang, u["id"]))
-        return {k: u[k] for k in ("id", "nip", "nama", "jabatan", "satker", "seksi", "peran")}, ""
+        return {**{k: u[k] for k in ("id", "nip", "nama", "jabatan", "satker", "seksi", "peran")}, "whatsapp": u.get("whatsapp") or ""}, ""
 
     def masih_berlaku(self, id_: int) -> dict | None:
         """Data terbaru pengguna bila akunnya masih aktif (dipakai agar akun yang dinonaktifkan langsung tertutup)."""
@@ -190,9 +247,16 @@ class Akun:
         self.db._q(f"UPDATE {TABEL} SET status = ? WHERE id = ?", (status, id_))
 
     def atur_peran(self, id_: int, peran: str) -> None:
-        if peran not in ("admin", "pengguna"):
+        if peran not in PERAN:
             raise ValueError(peran)
         self.db._q(f"UPDATE {TABEL} SET peran = ? WHERE id = ?", (peran, id_))
+
+    def atur_whatsapp(self, id_: int, whatsapp: str) -> tuple[bool, str]:
+        wa = normalisasi_wa(whatsapp)
+        if not wa_valid(wa):
+            return False, "Nomor WhatsApp tidak valid. Tulis nomor seluler Indonesia, mis. 081234567890."
+        self.db._q(f"UPDATE {TABEL} SET whatsapp = ? WHERE id = ?", (wa, id_))
+        return True, "Nomor WhatsApp disimpan."
 
     def atur_sandi(self, id_: int, sandi_baru: str) -> None:
         self.db._q(f"UPDATE {TABEL} SET sandi = ?, gagal = 0, terkunci_sampai = 0 WHERE id = ?", (hash_sandi(sandi_baru), id_))

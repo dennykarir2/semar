@@ -54,7 +54,9 @@ Di server, file lokal hilang setiap aplikasi restart, jadi diperlukan database d
 
 **Mengunduh dokumentasi dari sheet.** Klik sel kolom U (file dokumentasi) pada baris mana pun untuk mengunduh semua file di sel itu, satu per satu sebagai file terpisah (bukan zip), dengan jeda sekitar 0,6 detik. Tombol Lihat dan Unduh pada tiap file tetap bisa dipakai untuk satu file. Pada unduhan pertama, Chrome dan Edge dapat menampilkan pertanyaan "Izinkan mengunduh beberapa file?"; pilih **Izinkan** agar semua file turun. Izin ini diingat peramban.
 
-Tabel dibuat otomatis (`semar_baris` dan `semar_berkas`). Baris dan file yang lebih tua dari 7 hari dihapus otomatis setiap ada sesi baru.
+Tabel dibuat otomatis (`semar_baris` dan `semar_berkas`). Database lama diperbarui otomatis: kolom `pemilik` (NIP pembuat baris) ditambahkan, dan baris lama diberi pemilik dari data pembuatnya. Baris lama yang tidak punya data pembuat hanya terlihat oleh admin.
+
+**Data per akun.** Sheet Pemeriksaan Barang menampilkan baris yang dibuat akun yang sedang masuk. Tombol Kosongkan pada pegawai hanya menghapus barisnya sendiri; pada admin menghapus semua baris milik semua pegawai. Admin melihat data terbaru pegawai setelah memuat ulang halaman (data dimuat saat sesi dimulai). Peran admin yang dicabut berlaku pada pemuatan data berikutnya, paling lambat satu menit. Baris dan file yang lebih tua dari 7 hari dihapus otomatis setiap ada sesi baru.
 Tanpa `DATABASE_URL`, aplikasi memakai file lokal `data_semar/` (cukup untuk komputer sendiri, tidak untuk server).
 
 ## Memperbarui
@@ -62,9 +64,19 @@ Tanpa `DATABASE_URL`, aplikasi memakai file lokal `data_semar/` (cukup untuk kom
 - Ganti sandi atau API key: share.streamlit.io, menu titik tiga di aplikasi, Settings, Secrets.
 
 ## Login dan akun pengguna
-Setiap orang punya akun sendiri. **Masuk memakai NIP (18 digit) dan kata sandi.** Pendaftaran meminta Nama, NIP, Jabatan, Satker, Seksi, dan kata sandi.
-- **Pendaftar baru menunggu persetujuan admin.** Admin menyetujui, menolak, menonaktifkan, mereset kata sandi, atau menghapus akun di halaman **Pengguna** (hanya tampil untuk admin).
-- **Admin pertama:** orang yang mendaftar dengan NIP yang sama dengan `SEMAR_ADMIN_NIP` otomatis menjadi admin dan langsung aktif. Daftarlah dengan NIP itu terlebih dahulu.
+Setiap orang punya akun sendiri, dengan tiga jenis akun:
+
+| Jenis akun | Halaman yang bisa dibuka | Masuk dengan | Data pendaftaran |
+|---|---|---|---|
+| **Admin** | Semua halaman, tanpa batas (termasuk Pengguna) | NIP (18 digit) | seperti Pegawai BC |
+| **Pegawai BC** | Dashboard, Semar (chat), Pemeriksaan Barang | NIP (18 digit) | Nama, NIP, Jabatan, Satker, Seksi, **nomor WhatsApp**, kata sandi |
+| **Pengguna Jasa** | Semar (chat) saja | NIK (16 digit, karena tidak punya NIP) | Nama, NIK, **nomor WhatsApp**, kata sandi |
+
+Di halaman pendaftaran, pilih dulu **Daftar sebagai** Pegawai BC atau Pengguna Jasa. Nomor WhatsApp wajib dan harus nomor seluler Indonesia (mis. `081234567890`, `+62 812-3456-7890`); disimpan dalam bentuk `62812...`.
+Pengguna Jasa tidak bisa membuka Dashboard maupun Pemeriksaan Barang, dan chat Semar mereka hanya menjawab dari Database Pengetahuan dan website (perintah dashboard tidak berlaku). Pembatasan dijaga di sisi server, bukan hanya dengan menyembunyikan menu.
+Akun lama otomatis menjadi Pegawai BC; nomor WhatsApp-nya bisa diisi lewat tombol **Nomor WhatsApp** di sidebar. Admin mengubah jenis akun di halaman **Pengguna**, bagian Kelola akun.
+- **Pendaftar baru menunggu persetujuan admin.** Admin menyetujui, menolak, menonaktifkan, mengubah jenis akun, mereset kata sandi, atau menghapus akun di halaman **Pengguna** (hanya tampil untuk admin).
+- **Admin pertama:** orang yang mendaftar sebagai Pegawai BC dengan NIP yang sama dengan `SEMAR_ADMIN_NIP` otomatis menjadi admin dan langsung aktif. Daftarlah dengan NIP itu terlebih dahulu.
 - Di server, tanpa `SEMAR_ADMIN_NIP` pendaftaran ditutup. Tanpa `DATABASE_URL`, akun hilang saat aplikasi restart, jadi isi database dulu (langkah 4).
 - Kata sandi disimpan sebagai hash (tidak bisa dibaca siapa pun, termasuk admin). 5 kali salah berturut-turut mengunci akun 15 menit.
 - Lupa kata sandi: minta admin mereset (kata sandi sementara), lalu ganti lewat tombol **Ganti kata sandi** di sidebar.
@@ -74,9 +86,9 @@ Setiap orang punya akun sendiri. **Masuk memakai NIP (18 digit) dan kata sandi.*
 ## Yang perlu Anda ketahui
 - **Tidur otomatis.** Aplikasi tanpa kunjungan 12 jam akan tidur. Buka alamatnya dan klik "Yes, get this app back up!" (sekitar satu menit).
 - **Batas sumber daya dan tanpa jaminan.** Layanan gratis ini punya batas CPU/RAM (dokumentasi Streamlit menyebut sekitar 2,7 GB RAM; bisa berubah tanpa pemberitahuan) dan tidak ada SLA.
-- **Sheet disimpan 7 hari.** Dengan `DATABASE_URL` terisi, baris sheet dan foto dokumentasi tetap ada setelah refresh atau aplikasi tidur, lalu dihapus otomatis setelah 7 hari. Semua pengguna aktif melihat daftar yang sama. Tetap **unduh .xlsx** untuk arsip, karena data di sheet dan database hilang setelah 7 hari.
+- **Sheet disimpan 7 hari.** Dengan `DATABASE_URL` terisi, baris sheet dan foto dokumentasi tetap ada setelah refresh atau aplikasi tidur, lalu dihapus otomatis setelah 7 hari. **Setiap pegawai hanya melihat baris sheet dan file dokumentasi hasil generate akunnya sendiri; hanya admin yang melihat semua data.** Tetap **unduh .xlsx** untuk arsip, karena data di sheet dan database hilang setelah 7 hari.
 - **Kapasitas database gratis terbatas** (cek halaman harga Neon). Foto disimpan maksimal 2400 piksel pada sisi terpanjang dan file di atas 20 MB tidak disimpan.
-- **Admin mengendalikan akses.** Akun yang dinonaktifkan atau dihapus admin tertutup paling lambat dalam satu menit, tetapi sheet dan foto dokumentasi tetap dibagi ke semua pengguna aktif.
+- **Admin mengendalikan akses.** Akun yang dinonaktifkan atau dihapus admin tertutup paling lambat dalam satu menit, tetapi baris sheet dan foto dokumentasi yang sudah dibuat tetap tersimpan sampai 7 hari dan tetap terlihat oleh admin.
 - **Dokumen keluar dari instansi.** Dokumen dan foto dikirim ke DeepSeek (seperti sekarang) dan diproses di server hosting di luar negeri. Pastikan kebijakan instansi Anda mengizinkan.
 - **Website sumber pengetahuan.** Sebagian situs bisa menolak akses dari server. Periksa lewat tombol Lihat isi basis pengetahuan.
 - **Suara.** Bila suara pria dari server tidak jalan, tambahkan `SEMAR_MESIN = "peramban"` pada Secrets.

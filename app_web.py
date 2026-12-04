@@ -1074,7 +1074,8 @@ def _segarkan_akun() -> None:
         ss.clear()
         ss["_info_login"] = "Akun Anda tidak aktif lagi. Hubungi admin."
         st.rerun()
-    ss["_user"] = {**u, "peran": terbaru["peran"], "nama": terbaru["nama"]}      # peran terbaru (mis. dicabut admin)
+    ss["_user"] = {**u, "peran": terbaru["peran"], "nama": terbaru["nama"],       # peran terbaru (mis. dicabut admin)
+                   "whatsapp": terbaru.get("whatsapp") or ""}
 
 
 def gerbang_login() -> None:
@@ -1090,7 +1091,7 @@ def gerbang_login() -> None:
 <div style="max-width:440px;margin:5vh auto 1rem auto;text-align:center">
   <div style="width:96px;height:96px;margin:0 auto .6rem auto">{ikon_semar_html()}</div>
   <div style="font-family:'Playfair Display',Georgia,serif;font-size:2rem;font-weight:800;color:var(--navy)">SEMAR</div>
-  <div style="color:#5C6785;font-size:.9rem">Masuk dengan NIP dan kata sandi, atau daftar bila belum punya akun.</div>
+  <div style="color:#5C6785;font-size:.9rem">Masuk dengan NIP (Pegawai BC) atau NIK (Pengguna Jasa) dan kata sandi, atau daftar bila belum punya akun.</div>
 </div>"""), unsafe_allow_html=True)
     _, tengah, _ = st.columns([1, 1.6, 1])
     with tengah:
@@ -1109,7 +1110,7 @@ def gerbang_login() -> None:
         tab_masuk, tab_daftar = st.tabs(["Masuk", "Daftar"])
         with tab_masuk:
             with st.form("form_masuk"):
-                nip = st.text_input("NIP", placeholder="18 digit", max_chars=30)
+                nip = st.text_input("NIP / NIK", placeholder="NIP 18 digit (Pegawai BC) atau NIK 16 digit (Pengguna Jasa)", max_chars=30)
                 sandi = st.text_input("Kata sandi", type="password")
                 kirim = st.form_submit_button("Masuk", type="primary", width="stretch")
             if kirim:
@@ -1122,12 +1123,21 @@ def gerbang_login() -> None:
                     st.rerun()
                 st.error(pesan)
         with tab_daftar:
-            with st.form("form_daftar"):
+            jenis_lbl = st.radio("Daftar sebagai", ["Pegawai BC", "Pengguna Jasa"], horizontal=True, key="daftar_jenis",
+                                 help="Pegawai BC: Dashboard, Semar, dan Pemeriksaan Barang (memakai NIP). "
+                                      "Pengguna Jasa: hanya chat Semar (memakai NIK).")
+            jenis = AK.PERAN_JASA if jenis_lbl == "Pengguna Jasa" else AK.PERAN_PEGAWAI
+            label_id, panjang_id = AK.label_id(jenis), AK.PANJANG_NIK if jenis == AK.PERAN_JASA else AK.PANJANG_NIP
+            with st.form(f"form_daftar_{jenis}"):
                 nama = st.text_input("Nama", placeholder="Nama lengkap")
-                nip_d = st.text_input("NIP ", placeholder="18 digit (dipakai untuk masuk)", max_chars=30)
-                jabatan = st.text_input("Jabatan")
-                satker = st.text_input("Satker", placeholder="Satuan kerja, mis. KPPBC ...")
-                seksi = st.text_input("Seksi")
+                nip_d = st.text_input(f"{label_id} ", placeholder=f"{panjang_id} digit (dipakai untuk masuk)", max_chars=30)
+                if jenis == AK.PERAN_PEGAWAI:
+                    jabatan = st.text_input("Jabatan")
+                    satker = st.text_input("Satker", placeholder="Satuan kerja, mis. KPPBC ...")
+                    seksi = st.text_input("Seksi")
+                else:
+                    jabatan = satker = seksi = ""
+                wa_d = st.text_input("Nomor WhatsApp", placeholder="mis. 081234567890")
                 sandi_d = st.text_input("Kata sandi (minimal 8 karakter)", type="password")
                 ulang = st.text_input("Ulangi kata sandi", type="password")
                 kirim_d = st.form_submit_button("Daftar", type="primary", width="stretch")
@@ -1135,7 +1145,8 @@ def gerbang_login() -> None:
             if kirim_d:
                 try:
                     ok, pesan, _status = akun.daftar(nama, nip_d, jabatan, satker, seksi, sandi_d, ulang,
-                                                     admin_nip=_rahasia("SEMAR_ADMIN_NIP"), online=_online())
+                                                     admin_nip=_rahasia("SEMAR_ADMIN_NIP"), online=_online(),
+                                                     jenis=jenis, whatsapp=wa_d)
                 except Exception as e:  # noqa: BLE001
                     ok, pesan = False, f"Gagal menyimpan akun: {type(e).__name__}."
                 (st.success if ok else st.error)(pesan)
@@ -1153,10 +1164,19 @@ HALAMAN = [
 HALAMAN_ADMIN = [("Pengguna", ":material/group:")]
 
 
+def _peran() -> str | None:
+    """Peran akun yang sedang masuk (admin | pegawai | jasa); None bila dipakai tanpa login di komputer sendiri."""
+    return (st.session_state.get("_user") or {}).get("peran")
+
+
 def daftar_halaman() -> list[tuple[str, str]]:
-    """Halaman yang tampil di sidebar; 'Pengguna' hanya untuk admin."""
-    admin = (st.session_state.get("_user") or {}).get("peran") == "admin"
-    return HALAMAN + (HALAMAN_ADMIN if admin else [])
+    """Halaman yang boleh dibuka akun ini (tampil di sidebar dan menjadi satu-satunya yang bisa dipilih).
+    admin: semua; pegawai: Dashboard, Semar, Pemeriksaan Barang; jasa: Semar. Peran tak dikenal diperlakukan seperti jasa."""
+    u = st.session_state.get("_user")
+    if not u:                                                   # komputer sendiri tanpa login
+        return list(HALAMAN)
+    boleh = AK.HALAMAN_PERAN.get(u.get("peran"), AK.HALAMAN_PERAN[AK.PERAN_JASA])
+    return [h for h in HALAMAN + HALAMAN_ADMIN if h[0] in boleh]
 
 
 def _pindah_halaman(nama: str) -> None:
@@ -1257,8 +1277,9 @@ st.session_state.setdefault("chat_buka", False)    # kolom chat tertutup saat ap
 if "_mode_baru" in st.session_state:          # perpindahan mode diminta pada run sebelumnya
     st.session_state["mode"] = st.session_state.pop("_mode_baru")
 st.session_state.setdefault("mode", "Dashboard")
-if st.session_state["mode"] not in [h[0] for h in daftar_halaman()]:     # mis. nama lama "Percakapan", atau halaman admin
-    st.session_state["mode"] = "Semar" if st.session_state["mode"] == "Percakapan" else "Dashboard"
+_halaman_ok = [h[0] for h in daftar_halaman()]
+if st.session_state["mode"] not in _halaman_ok:     # nama lama "Percakapan", atau halaman yang tidak boleh dibuka akun ini
+    st.session_state["mode"] = "Semar" if (st.session_state["mode"] == "Percakapan" and "Semar" in _halaman_ok) else _halaman_ok[0]
 
 agen: S.Semar = st.session_state.agen
 kb = agen.kb
@@ -1298,11 +1319,17 @@ with st.sidebar:
 
     _u = st.session_state.get("_user")
     if _u:
+        _lencana = {"admin": "admin", "jasa": "pengguna jasa"}.get(_u["peran"], "")
+        _sub = [H.escape(_u["jabatan"])] if _u.get("jabatan") else []
+        _unit = " &middot; ".join(H.escape(y) for y in (_u.get("seksi"), _u.get("satker")) if y)
+        if _unit:
+            _sub.append(_unit)
         st.markdown(
             f'<div class="user-kartu"><div class="uk-nama">{H.escape(_u["nama"])}'
-            f'{"<span class=uk-admin>admin</span>" if _u["peran"] == "admin" else ""}</div>'
-            f'<div class="uk-sub">{H.escape(_u["jabatan"])}</div>'
-            f'<div class="uk-sub">{H.escape(_u["seksi"])} &middot; {H.escape(_u["satker"])}</div></div>', unsafe_allow_html=True)
+            f'{f"<span class=uk-admin>{_lencana}</span>" if _lencana else ""}</div>'
+            + "".join(f'<div class="uk-sub">{x}</div>' for x in _sub) + '</div>', unsafe_allow_html=True)
+        if not _u.get("whatsapp"):
+            st.warning("Nomor WhatsApp belum diisi.", icon=":material/call:")
     st.markdown('<div class="sub-judul">Halaman</div>', unsafe_allow_html=True)
     mode = st.session_state["mode"]
     with st.container(key="nav_halaman"):
@@ -1335,6 +1362,8 @@ with st.sidebar:
         st.session_state.dash_lanjutan = False
         st.rerun()
     if st.session_state.get("_user"):
+        st.button("Nomor WhatsApp", width="stretch", type="secondary", icon=":material/call:", key="pb_wa",
+                  on_click=lambda: st.session_state.__setitem__("_dialog_wa", True))
         st.button("Ganti kata sandi", width="stretch", type="secondary", icon=":material/key:", key="pb_ganti_sandi",
                   on_click=lambda: st.session_state.__setitem__("_dialog_sandi", True))
         st.button("Keluar", width="stretch", type="secondary", icon=":material/logout:", key="pb_keluar",
@@ -1349,6 +1378,9 @@ AVATAR_SEMAR = avatar_semar()
 # ===========================================================================
 def jawab_gabungan(pertanyaan: str) -> tuple[str, list[str], bool]:
     s = st.session_state
+    if _peran() == AK.PERAN_JASA:        # Pengguna Jasa: tanpa akses dashboard, jadi tidak ada perintah dashboard; hanya basis pengetahuan
+        jawaban, rujukan = agen.jawab(pertanyaan)
+        return jawaban, rujukan, False
     niat = DB.pahami(pertanyaan, data, s.kondisi, klien=agen.klien, model=S.MODEL,
                      extra_body=S.EXTRA_BODY, lanjutan=s.dash_lanjutan)
     if niat is None:                                   # bukan perintah dashboard -> basis pengetahuan
@@ -1531,15 +1563,25 @@ def _simpan_baris(r: dict) -> None:
         st.toast("Perubahan belum tersimpan ke database.", icon=":material/warning:")
 
 
+def _pemilik_sheet() -> str | None:
+    """Siapa yang datanya boleh dilihat di sheet: None = semua (admin, atau dipakai tanpa login di komputer sendiri);
+    selain itu NIP akun yang sedang masuk (hanya baris buatannya sendiri). Di server tanpa akun yang sah: tidak ada data."""
+    u = st.session_state.get("_user")
+    if not u:
+        return "" if _online() else None
+    return None if u.get("peran") == "admin" else str(u.get("nip") or "")
+
+
 def _muat_riwayat() -> None:
-    """Muat baris dan file dokumentasi 7 hari terakhir dari database (sekali per sesi)."""
+    """Muat baris dan file dokumentasi 7 hari terakhir dari database (sekali per sesi). Pegawai hanya memuat baris buatannya
+    sendiri; admin memuat semuanya."""
     ss = st.session_state
     db = _database()
     if db is None:
         return
     try:
         db.bersihkan()
-        data = db.muat_baris()
+        data = db.muat_baris(_pemilik_sheet())
         meta = db.meta_berkas([r["id"] for r in data])
         baris = []
         for r in data:
@@ -1555,8 +1597,12 @@ def _muat_riwayat() -> None:
 def _init_periksa() -> None:
     ss = st.session_state
     ss.setdefault("pb_baris", [])
-    if not ss.get("pb_dimuat"):
-        ss.pb_dimuat = True
+    _u = ss.get("_user") or {}
+    kunci_muat = f"{_u.get('nip', '')}|{_u.get('peran', '')}"
+    if ss.get("pb_dimuat") != kunci_muat:               # sesi baru, ganti akun, atau peran berubah (mis. admin dicabut)
+        if ss.get("pb_dimuat"):
+            ss.pb_baris = []
+        ss.pb_dimuat = kunci_muat
         _muat_riwayat()
     ss.setdefault("pb_seq", 0)
     ss.setdefault("pb_uid", 0)                        # nomor unik baris, dipakai sebagai kunci widget
@@ -1748,7 +1794,7 @@ def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
     db = _database()
     if db is not None:
         try:
-            hasil["id"] = db.simpan_baris(PS.baris_ke_json(hasil))
+            hasil["id"] = db.simpan_baris(PS.baris_ke_json(hasil), pemilik=str((_u or {}).get("nip") or ""))
             # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres 75%
             hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas],
                                                         nomor=PM.nilai_tampil(hasil, "no_dok"))
@@ -1891,7 +1937,7 @@ def _kosongkan_sheet() -> None:
     db = _database()
     if db is not None:
         try:
-            db.hapus_semua()
+            db.hapus_semua(_pemilik_sheet())          # pegawai: hanya barisnya sendiri; admin: semua
         except Exception as e:  # noqa: BLE001
             st.session_state["pb_db_galat"] = f"{type(e).__name__}: {e}"
     st.session_state.pb_baris = []
@@ -1921,7 +1967,9 @@ def _tab_sheet() -> None:
                       file_name=f"hasil_pemeriksaan_{time.strftime('%Y%m%d_%H%M')}.xlsx", icon=":material/download:",
                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch")
     with c.popover("Kosongkan", icon=":material/delete:", disabled=not baris, width="stretch"):
-        st.write("Hapus semua baris di sheet beserta foto dokumentasinya, juga dari database? Unduh dulu bila masih diperlukan.")
+        admin = _pemilik_sheet() is None
+        st.write("Hapus semua baris di sheet beserta foto dokumentasinya, juga dari database"
+                 + (" (milik semua pegawai)" if admin and ss.get("_user") else "") + "? Unduh dulu bila masih diperlukan.")
         st.button("Ya, hapus semua baris", key="pb_kosongkan", on_click=_kosongkan_sheet)
     st.toggle("Buka layar penuh otomatis setelah hasil jadi", value=True, key="pb_auto_buka")
     _sheet_interaktif("pb_sheet_inline", "inline")
@@ -2073,7 +2121,7 @@ def _status_penyimpanan() -> None:
     with st.expander("Penyimpanan 7 hari", icon=":material/database:"):
         st.caption(f"Foto dokumentasi dan baris sheet disimpan di database selama {PM.MASA_SIMPAN_HARI} hari, lalu dihapus otomatis. "
                    "Nama file diawali nomor pendaftaran dokumen, dan ukurannya dikompres menjadi paling besar 75% dari aslinya. "
-                   "Semua pengguna aplikasi ini melihat daftar yang sama.")
+                   "Setiap pegawai hanya melihat data hasil generate akunnya sendiri; hanya admin yang melihat semua data.")
         db = _database()
         if db is None:
             st.error("Database belum tersambung, jadi hasil hanya ada selama sesi ini. "
@@ -2090,7 +2138,7 @@ def _status_penyimpanan() -> None:
             st.caption("Penyimpanan: " + ("file lokal (data_semar/)" if db.jenis == "sqlite" else "Postgres"))
         if st.button("Periksa penyimpanan", key="pb_db_cek", icon=":material/fact_check:"):
             try:
-                r = db.ringkas()
+                r = db.ringkas(_pemilik_sheet())
                 st.success(f"Tersambung. {r['baris']} baris, {r['berkas']} file, {r['byte'] / 1048576:.1f} MB.")
             except Exception as e:  # noqa: BLE001
                 st.error(f"Gagal membaca database: {type(e).__name__}: {e}")
@@ -2148,6 +2196,25 @@ def dialog_ganti_sandi() -> None:
         (st.success if ok else st.error)(pesan)
 
 
+@st.dialog("Nomor WhatsApp")
+def dialog_whatsapp() -> None:
+    ss = st.session_state
+    u = ss.get("_user")
+    akun = _akun()
+    if not u or akun is None:
+        st.error("Tidak bisa membaca akun saat ini.")
+        return
+    st.caption(f"Nomor saat ini: {AK.tampil_wa(u.get('whatsapp', ''))}")
+    with st.form("form_wa"):
+        wa = st.text_input("Nomor WhatsApp", placeholder="mis. 081234567890")
+        kirim = st.form_submit_button("Simpan", type="primary", width="stretch")
+    if kirim:
+        ok, pesan = akun.atur_whatsapp(u["id"], wa)
+        if ok:
+            ss["_user"] = {**u, "whatsapp": AK.normalisasi_wa(wa)}
+        (st.success if ok else st.error)(pesan)
+
+
 def _waktu_wib(t) -> str:
     if not t:
         return "-"
@@ -2155,7 +2222,7 @@ def _waktu_wib(t) -> str:
     return datetime.fromtimestamp(t, tz=timezone(timedelta(hours=7))).strftime("%d-%m-%Y %H:%M")
 
 
-def _aksi_admin(aksi: str, id_: int) -> None:
+def _aksi_admin(aksi: str, id_: int, nilai: str | None = None) -> None:
     ss = st.session_state
     akun, saya = _akun(), ss.get("_user") or {}
     if akun is None or saya.get("peran") != "admin":
@@ -2163,21 +2230,21 @@ def _aksi_admin(aksi: str, id_: int) -> None:
     target = next((u for u in akun.daftar_pengguna() if u["id"] == id_), None)
     if target is None:
         return
-    merusak = aksi in ("nonaktifkan", "hapus", "tolak", "cabut_admin")
+    if aksi == "ubah_peran" and nilai not in AK.PERAN:
+        return
+    merusak = aksi in ("nonaktifkan", "hapus", "tolak") or (aksi == "ubah_peran" and nilai != AK.PERAN_ADMIN)
     if merusak and id_ == saya.get("id"):
         st.toast("Akun Anda sendiri tidak bisa diubah dari sini.", icon=":material/block:")
         return
     if merusak and target["peran"] == "admin" and target["status"] == "aktif" and akun.jumlah_admin_aktif() <= 1:
-        st.toast("Ini satu-satunya admin aktif; tidak boleh dinonaktifkan.", icon=":material/block:")
+        st.toast("Ini satu-satunya admin aktif; tidak boleh dinonaktifkan atau diturunkan.", icon=":material/block:")
         return
     if aksi in ("setujui", "aktifkan"):
         akun.atur_status(id_, "aktif")
     elif aksi == "nonaktifkan":
         akun.atur_status(id_, "nonaktif")
-    elif aksi == "jadikan_admin":
-        akun.atur_peran(id_, "admin")
-    elif aksi == "cabut_admin":
-        akun.atur_peran(id_, "pengguna")
+    elif aksi == "ubah_peran":
+        akun.atur_peran(id_, nilai)
     elif aksi == "reset":
         sementara = AK.sandi_sementara()
         akun.atur_sandi(id_, sementara)
@@ -2207,7 +2274,7 @@ def tampil_pengguna() -> None:
     c.metric("Nonaktif", n["nonaktif"])
     if ss.get("adm_sandi"):
         nama, nip, sementara = ss["adm_sandi"]
-        st.success(f"Kata sandi sementara untuk {nama} (NIP {nip}). Sampaikan langsung; minta diganti lewat Ganti kata sandi.")
+        st.success(f"Kata sandi sementara untuk {nama} (NIP/NIK {nip}). Sampaikan langsung; minta diganti lewat Ganti kata sandi.")
         st.code(sementara, language=None)
         st.button("Sembunyikan", key="adm_sembunyi", on_click=lambda: ss.pop("adm_sandi", None))
     menunggu = [u for u in pengguna if u["status"] == "menunggu"]
@@ -2216,14 +2283,17 @@ def tampil_pengguna() -> None:
         for u in menunggu:
             with st.container(border=True):
                 x, y, z = st.columns([5, 1.2, 1.2])
-                x.markdown(f"**{H.escape(u['nama'])}** &middot; NIP {u['nip']}<br>"
-                           f"<small>{H.escape(u['jabatan'] or '')} &middot; {H.escape(u['seksi'] or '')} &middot; {H.escape(u['satker'] or '')}"
+                _rinci = " &middot; ".join(H.escape(v) for v in (u["jabatan"], u["seksi"], u["satker"]) if v)
+                x.markdown(f"**{H.escape(u['nama'])}** &middot; {AK.LABEL_PERAN.get(u['peran'], u['peran'])} &middot; "
+                           f"{'NIK' if u['peran'] == AK.PERAN_JASA else 'NIP'} {u['nip']}<br>"
+                           f"<small>{_rinci + ' &middot; ' if _rinci else ''}WhatsApp {AK.tampil_wa(u.get('whatsapp') or '')}"
                            f" &middot; daftar {_waktu_wib(u['dibuat'])} WIB</small>", unsafe_allow_html=True)
                 y.button("Setujui", key=f"adm_ok_{u['id']}", type="primary", on_click=_aksi_admin, args=("setujui", u["id"]), width="stretch")
                 z.button("Tolak", key=f"adm_tolak_{u['id']}", on_click=_aksi_admin, args=("tolak", u["id"]), width="stretch")
     st.markdown("##### Semua pengguna")
-    df = pd.DataFrame([{"Nama": u["nama"], "NIP": u["nip"], "Jabatan": u["jabatan"], "Satker": u["satker"], "Seksi": u["seksi"],
-                        "Peran": u["peran"], "Status": u["status"], "Masuk terakhir (WIB)": _waktu_wib(u["masuk_terakhir"])}
+    df = pd.DataFrame([{"Nama": u["nama"], "Jenis akun": AK.LABEL_PERAN.get(u["peran"], u["peran"]), "NIP/NIK": u["nip"],
+                        "WhatsApp": AK.tampil_wa(u.get("whatsapp") or ""), "Jabatan": u["jabatan"], "Satker": u["satker"],
+                        "Seksi": u["seksi"], "Status": u["status"], "Masuk terakhir (WIB)": _waktu_wib(u["masuk_terakhir"])}
                        for u in pengguna])
     st.dataframe(df, hide_index=True, width="stretch")
     st.markdown("##### Kelola akun")
@@ -2233,23 +2303,27 @@ def tampil_pengguna() -> None:
                          format_func=lambda i: next(f"{u['nama']} ({u['nip']}) - {u['status']}" for u in pengguna if u["id"] == i))
     t = next((u for u in pengguna if u["id"] == pilih), pengguna[0])      # akun terpilih bisa baru dihapus
     pilih = t["id"]
-    p1, p2, p3, p4 = st.columns(4)
+    p1, p3, p4 = st.columns(3)
     if t["status"] == "aktif":
         p1.button("Nonaktifkan", key="adm_non", on_click=_aksi_admin, args=("nonaktifkan", pilih), width="stretch")
     else:
         p1.button("Aktifkan", key="adm_akt", type="primary", on_click=_aksi_admin, args=("aktifkan", pilih), width="stretch")
-    if t["peran"] == "admin":
-        p2.button("Cabut admin", key="adm_cabut", on_click=_aksi_admin, args=("cabut_admin", pilih), width="stretch")
-    else:
-        p2.button("Jadikan admin", key="adm_jadi", on_click=_aksi_admin, args=("jadikan_admin", pilih), width="stretch")
     p3.button("Reset sandi", key="adm_reset", on_click=_aksi_admin, args=("reset", pilih), width="stretch")
     with p4.popover("Hapus akun", width="stretch"):
         st.write(f"Hapus akun {t['nama']} secara permanen?")
         st.button("Ya, hapus", key="adm_hapus", on_click=_aksi_admin, args=("hapus", pilih))
+    r1, r2 = st.columns([3, 1])
+    peran_baru = r1.selectbox("Jenis akun", list(AK.PERAN), index=list(AK.PERAN).index(t["peran"]) if t["peran"] in AK.PERAN else 1,
+                              format_func=lambda p: AK.LABEL_PERAN[p], key=f"adm_peran_{pilih}",
+                              help="Admin: semua halaman. Pegawai BC: Dashboard, Semar, Pemeriksaan Barang. Pengguna Jasa: hanya Semar.")
+    r2.button("Terapkan", key="adm_peran_btn", on_click=_aksi_admin, args=("ubah_peran", pilih, peran_baru),
+              disabled=peran_baru == t["peran"], width="stretch")
 
 
 if st.session_state.pop("_dialog_sandi", False):
     dialog_ganti_sandi()
+if st.session_state.pop("_dialog_wa", False):
+    dialog_whatsapp()
 
 
 # ===========================================================================
@@ -2308,11 +2382,12 @@ else:  # ---------------------------- halaman Semar / percakapan (seperti sebelu
         pertanyaan = st.session_state.pop("tanya_cepat", None)
     tampil_riwayat()
     if not st.session_state.pesan and not pertanyaan:
-        st.markdown(padatkan("""
+        _tambahan = "" if _peran() == AK.PERAN_JASA else (
+            " Dashboard bisa diatur lewat chat: coba &ldquo;tampilkan penindakan di Kendal&rdquo;.")
+        st.markdown(padatkan(f"""
 <div class="sambutan"><h3>Sugeng rawuh, silakan bertanya</h3>
 <p>SEMAR menjawab hanya dari Database Pengetahuan dan website yang ditentukan. Kalau informasinya tidak ada di sana,
-SEMAR akan mengatakannya terus terang, tanpa mengarang. Dashboard bisa diatur lewat chat: coba
-&ldquo;tampilkan penindakan di Kendal&rdquo;.</p></div>"""), unsafe_allow_html=True)
+SEMAR akan mengatakannya terus terang, tanpa mengarang.{_tambahan}</p></div>"""), unsafe_allow_html=True)
         topik = list(dict.fromkeys(d.judul for d in kb.entri if d.judul))[:6]
         if topik:
             st.markdown('<div class="label-cepat">Coba tanyakan:</div>', unsafe_allow_html=True)
