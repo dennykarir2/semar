@@ -78,10 +78,21 @@ Akun lama otomatis menjadi Pegawai BC; nomor WhatsApp-nya bisa diisi lewat tombo
 - **Pendaftar baru menunggu persetujuan admin.** Admin menyetujui, menolak, menonaktifkan, mengubah jenis akun, mereset kata sandi, atau menghapus akun di halaman **Pengguna** (hanya tampil untuk admin).
 - **Admin pertama:** orang yang mendaftar sebagai Pegawai BC dengan NIP yang sama dengan `SEMAR_ADMIN_NIP` otomatis menjadi admin dan langsung aktif. Daftarlah dengan NIP itu terlebih dahulu.
 - Di server, tanpa `SEMAR_ADMIN_NIP` pendaftaran ditutup. Tanpa `DATABASE_URL`, akun hilang saat aplikasi restart, jadi isi database dulu (langkah 4).
+- **Tetap masuk setelah refresh, batas diam 2 jam.** Setelah masuk, peramban menyimpan kunci acak (cookie `semar_sesi`) dan database menyimpan hash-nya (tabel `semar_sesi`, dibuat otomatis). Refresh halaman, tab baru, atau sambungan yang terputus tidak meminta masuk lagi selama pengguna tidak diam lebih dari 2 jam; setelah itu harus masuk lagi. Batas ini bisa diubah lewat `IDLE_MENIT` di `akun.py`. Tombol **Keluar**, menonaktifkan akun, menghapus akun, dan reset kata sandi oleh admin langsung mengakhiri sesinya.
 - Kata sandi disimpan sebagai hash (tidak bisa dibaca siapa pun, termasuk admin). 5 kali salah berturut-turut mengunci akun 15 menit.
 - Lupa kata sandi: minta admin mereset (kata sandi sementara), lalu ganti lewat tombol **Ganti kata sandi** di sidebar.
 - **Admin lupa kata sandi:** buka Neon, SQL Editor, jalankan `DELETE FROM semar_pengguna WHERE nip = 'NIP-admin';`, lalu daftar ulang dengan NIP itu (otomatis admin lagi).
 - Di komputer sendiri, orang yang mendaftar pertama menjadi admin. Untuk melewati login saat pengembangan lokal, atur `SEMAR_TANPA_LOGIN=1` pada file `.env` (diabaikan di server).
+
+## Pembagian Tim (sub halaman Pemeriksaan Barang)
+Di halaman Pemeriksaan Barang ada dua sub halaman: **Pemeriksaan** (seperti biasa) dan **Pembagian Tim**.
+- Masukan: unggah foto/PDF, buka kamera, tempel screenshot (Ctrl+V), atau unggah Excel/CSV yang memuat kolom Jenis Dok dan Nama PU.
+- Foto/PDF dibaca OCR dan SEMAR (DeepSeek, sama seperti Pemeriksaan); jumlah dokumen per perusahaan dihitung oleh program, bukan oleh AI. Excel/CSV dibaca langsung tanpa AI.
+- Sheet 1: perusahaan x BC25, BC27, BC41, BC261, BC262, dan kolom Tim (dropdown Tim 1 / Tim 2). Pembagian awal dibuat seimbang; bisa diubah.
+- Sheet 2: hasil pembagian per tim, berubah seketika saat Tim dipilih. Tombol **Cetak**, **Kirim foto ke WhatsApp**, dan **Unduh foto**.
+- Berkas baru yang harus ikut diunggah ke GitHub: `halaman_tim.py` dan `pembagian_tim.py`. Folder `_komponen_tempel/` dibuat otomatis seperti `_komponen_sheet/`.
+- Data Pembagian Tim hanya ada selama sesi (tidak masuk database) dan hilang bila halaman dimuat ulang.
+- Kirim ke WhatsApp: di HP membuka lembar bagikan; di komputer foto disalin ke clipboard lalu ditempel (Ctrl+V) di chat WhatsApp Web, atau diunduh bila peramban tidak mengizinkan.
 
 ## Yang perlu Anda ketahui
 - **Tidur otomatis.** Aplikasi tanpa kunjungan 12 jam akan tidur. Buka alamatnya dan klik "Yes, get this app back up!" (sekitar satu menit).

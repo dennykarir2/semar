@@ -79,15 +79,18 @@ if _HILANG:
 try:
     import dashboard as DB
     import akun as AK
+    import halaman_tim as HT
     import latar as LATAR
     import pemeriksaan as PM
+    import pembagian_tim as PT      # noqa: F401  (dipakai halaman_tim.py)
     import penyimpanan as PS
     import peta_wilayah as PW
 except ImportError as e:  # berkas pendukung belum disalin ke folder ini
     st.error("Berkas pendukung belum lengkap, jadi aplikasi web belum bisa berjalan.")
     st.markdown(
-        "Salin **enam berkas** ini ke folder SEMAR (satu folder dengan `app_web.py`):\n"
-        "- `dashboard.py`\n- `peta_wilayah.py`\n- `pemeriksaan.py`\n- `penyimpanan.py`\n- `akun.py`\n- `latar.py`\n\nLalu jalankan ulang SEMAR.")
+        "Salin **delapan berkas** ini ke folder SEMAR (satu folder dengan `app_web.py`):\n"
+        "- `dashboard.py`\n- `peta_wilayah.py`\n- `pemeriksaan.py`\n- `penyimpanan.py`\n- `akun.py`\n- `latar.py`\n"
+        "- `halaman_tim.py`\n- `pembagian_tim.py`\n\nLalu jalankan ulang SEMAR.")
     st.code(f"Penyebab: {e}", language="text")
     st.stop()
 
@@ -1061,10 +1064,11 @@ def _buat_db():
     return PS.Penyimpanan(_rahasia("DATABASE_URL") or None)
 
 
-def _database():
-    """Database penyimpanan 7 hari, atau None bila belum tersambung (dicoba lagi tiap 60 detik agar halaman tidak melambat)."""
+def _database(paksa: bool = False):
+    """Database penyimpanan 7 hari, atau None bila belum tersambung (dicoba lagi tiap 60 detik agar halaman tidak melambat).
+    paksa=True (dipakai saat menyimpan hasil) mengabaikan jeda itu, supaya satu kegagalan sesaat tidak membuat hasil tak tersimpan."""
     ss = st.session_state
-    if time.time() < ss.get("pb_db_tunda", 0):
+    if not paksa and time.time() < ss.get("pb_db_tunda", 0):
         return None
     try:
         return _buat_db()
@@ -1078,22 +1082,68 @@ def _akun():
     return AK.Akun(db) if db is not None else None
 
 
-def _segarkan_akun() -> None:
-    """Tiap 60 detik pastikan akun yang sedang masuk masih aktif (akun yang dinonaktifkan atau dihapus admin langsung ditutup)."""
+COOKIE_SESI = "semar_sesi"
+IDLE_JAM = AK.IDLE_MENIT // 60
+
+
+def _tulis_cookie(nilai: str | None) -> None:
+    """Simpan (atau hapus, bila nilai None) kunci sesi di peramban agar pengguna tetap masuk setelah halaman di-refresh.
+    Kunci acak ini hanya bisa dipakai bila sesinya belum lewat batas diam di database. Cookie dibuat Secure di https."""
+    umur = 0 if nilai is None else 7 * 86400
+    js = ("(function(){var s=location.protocol==='https:'?'; Secure':'';"
+          f"document.cookie='{COOKIE_SESI}='+{json.dumps(nilai or '')}+'; Path=/; Max-Age={umur}; SameSite=Lax'+s;}})();")
+    try:
+        st.html(f"<script>{js}</script>", unsafe_allow_javascript=True)
+    except TypeError:                      # Streamlit lama tanpa unsafe_allow_javascript: pakai iframe tersembunyi
+        import streamlit.components.v1 as components
+        components.html(f"<script>{js.replace('document.cookie', 'window.parent.document.cookie')}</script>", height=0)
+
+
+def _baca_cookie() -> str:
+    try:
+        return str(st.context.cookies.get(COOKIE_SESI, "") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _akhiri_sesi_login(info: str = "") -> None:
+    """Keluar: sesi di database diakhiri, cookie dihapus, dan data sesi layar dikosongkan."""
     ss = st.session_state
-    if time.time() - ss.get("_cek_akun", 0) < 60:
+    kunci = ss.get("_sesi") or ""
+    try:
+        akun = _akun()
+        if akun is not None and kunci:
+            akun.akhiri_sesi(kunci)
+    except Exception:  # noqa: BLE001  (sesi di database tetap berakhir sendiri setelah batas diam)
+        pass
+    ss.clear()
+    ss["_hapus_cookie"] = True
+    if info:
+        ss["_info_login"] = info
+
+
+def _segarkan_akun() -> None:
+    """Tiap 60 detik: pastikan akun masih aktif (akun yang dinonaktifkan atau dihapus admin langsung ditutup), dan catat
+    aktivitas sesi. Sesi yang diam lebih dari IDLE_JAM jam berakhir dan pengguna harus masuk lagi."""
+    ss = st.session_state
+    if time.time() - ss.get("_cek_akun", 0) < AK.SENTUH_DETIK:
         return
     akun, u = _akun(), ss.get("_user")
     if akun is None or u is None:
         return
     try:
         terbaru = akun.masih_berlaku(u["id"])
+        if terbaru is not None and not ss.get("_sesi"):
+            ss["_sesi"] = akun.buat_sesi(u["id"])
+        sesi_ok = terbaru is None or akun.sentuh_sesi(ss.get("_sesi", ""))
     except Exception:  # noqa: BLE001  (database sesaat tidak terjangkau: biarkan sesi berjalan)
         return
     ss["_cek_akun"] = time.time()
     if terbaru is None:
-        ss.clear()
-        ss["_info_login"] = "Akun Anda tidak aktif lagi. Hubungi admin."
+        _akhiri_sesi_login("Akun Anda tidak aktif lagi. Hubungi admin.")
+        st.rerun()
+    if not sesi_ok:
+        _akhiri_sesi_login(f"Sesi berakhir karena tidak ada aktivitas lebih dari {IDLE_JAM} jam. Silakan masuk lagi.")
         st.rerun()
     ss["_user"] = {**u, "peran": terbaru["peran"], "nama": terbaru["nama"],       # peran terbaru (mis. dicabut admin)
                    "whatsapp": terbaru.get("whatsapp") or ""}
@@ -1107,7 +1157,25 @@ def gerbang_login() -> None:
         return
     if ss.get("_user"):
         _segarkan_akun()
+        if ss.get("_user") and ss.get("_sesi"):
+            _tulis_cookie(ss["_sesi"])                       # menjaga cookie tetap ada selama sesi berjalan
         return
+    # Peramban di-refresh atau sambungan terputus: pulihkan sesi dari cookie bila belum lewat batas diam
+    kunci_cookie = _baca_cookie()
+    if kunci_cookie and not ss.get("_pulih_dicoba"):
+        ss["_pulih_dicoba"] = True
+        akun0 = _akun()
+        if akun0 is not None:
+            try:
+                pulih = akun0.pulihkan_sesi(kunci_cookie)
+            except Exception:  # noqa: BLE001  (database sesaat tidak terjangkau: tampilkan halaman masuk)
+                pulih, ss["_pulih_dicoba"] = None, False
+            if pulih:
+                ss["_user"], ss["_sesi"], ss["_cek_akun"] = pulih, kunci_cookie, time.time()
+                _tulis_cookie(kunci_cookie)
+                return
+    if ss.pop("_hapus_cookie", False) or (kunci_cookie and ss.get("_pulih_dicoba")):
+        _tulis_cookie(None)                                  # cookie lama tidak berlaku lagi
     st.markdown(padatkan(f"""
 <div style="max-width:440px;margin:5vh auto 1rem auto;text-align:center">
   <div style="width:96px;height:96px;margin:0 auto .6rem auto">{ikon_semar_html()}</div>
@@ -1141,6 +1209,10 @@ def gerbang_login() -> None:
                     pengguna, pesan = None, f"Gagal membaca database akun: {type(e).__name__}."
                 if pengguna:
                     ss["_user"], ss["_cek_akun"] = pengguna, time.time()
+                    try:
+                        ss["_sesi"] = akun.buat_sesi(pengguna["id"])        # tetap masuk setelah refresh, sampai diam 2 jam
+                    except Exception:  # noqa: BLE001  (tanpa sesi tersimpan, masuk tetap berhasil untuk tab ini)
+                        ss.pop("_sesi", None)
                     st.rerun()
                 st.error(pesan)
         with tab_daftar:
@@ -1388,7 +1460,7 @@ with st.sidebar:
         st.button("Ganti kata sandi", width="stretch", type="secondary", icon=":material/key:", key="pb_ganti_sandi",
                   on_click=lambda: st.session_state.__setitem__("_dialog_sandi", True))
         st.button("Keluar", width="stretch", type="secondary", icon=":material/logout:", key="pb_keluar",
-                  on_click=lambda: st.session_state.clear())
+                  on_click=_akhiri_sesi_login)
 
 
 AVATAR_SEMAR = avatar_semar()
@@ -1534,7 +1606,17 @@ MAKS_BARIS_BATCH = 20
 _KW_DIALOG = {"on_dismiss": "rerun"} if "on_dismiss" in inspect.signature(st.dialog).parameters else {}
 
 
-def tampil_hero_periksa() -> None:
+def tampil_hero_periksa(sub: str = "Pemeriksaan") -> None:
+    if sub == "Pembagian Tim":
+        label, judul = "Bea Cukai &middot; Pembagian tugas pemeriksaan", "PEMBAGIAN TIM"
+        uraian = ("Unggah, foto, atau tempel screenshot daftar dokumen. SEMAR menghitung dokumen per perusahaan "
+                  "(BC25, BC27, BC41, BC261, BC262) lalu membaginya untuk dua tim.")
+        pil = "<span>Unggah, kamera, atau tempel</span><span>Pilih Tim 1 / Tim 2</span><span>Cetak dan kirim ke WhatsApp</span>"
+    else:
+        label, judul = "Bea Cukai &middot; OCR dan SEMAR untuk pemeriksa", "PEMERIKSAAN BARANG"
+        uraian = ("Satu baris untuk satu pemeriksaan. Isi beberapa batch sekaligus; SEMAR membaca (OCR) dan menyusun "
+                  "satu baris sheet untuk tiap batch.")
+        pil = "<span>OCR dokumen</span><span>SEMAR membaca foto barang</span><span>Sheet layar penuh</span>"
     st.markdown(padatkan(f"""
 <div class="hero kompak">
   <div class="hero-batik"></div><div class="hero-cahaya"></div>
@@ -1542,10 +1624,10 @@ def tampil_hero_periksa() -> None:
   <div class="hero-isi">
     <div class="hero-semar">{ikon_semar_html()}</div>
     <div class="hero-teks">
-      <span class="hero-label">Bea Cukai &middot; OCR dan SEMAR untuk pemeriksa</span>
-      <h1 class="hero-judul panjang">PEMERIKSAAN BARANG</h1>
-      <p class="hero-sub">Satu baris untuk satu pemeriksaan. Isi beberapa batch sekaligus; SEMAR membaca (OCR) dan menyusun satu baris sheet untuk tiap batch.</p>
-      <div class="hero-pil"><span>OCR dokumen</span><span>SEMAR membaca foto barang</span><span>Sheet layar penuh</span></div>
+      <span class="hero-label">{label}</span>
+      <h1 class="hero-judul panjang">{judul}</h1>
+      <p class="hero-sub">{uraian}</p>
+      <div class="hero-pil">{pil}</div>
     </div>
   </div>
 </div>"""), unsafe_allow_html=True)
@@ -1593,26 +1675,73 @@ def _pemilik_sheet() -> str | None:
     return None if u.get("peran") == "admin" else str(u.get("nip") or "")
 
 
-def _muat_riwayat() -> None:
+def _muat_riwayat() -> bool:
     """Muat baris dan file dokumentasi 7 hari terakhir dari database (sekali per sesi). Pegawai hanya memuat baris buatannya
-    sendiri; admin memuat semuanya."""
+    sendiri; admin memuat semuanya. Mengembalikan True bila berhasil. Gagal: alasannya ditampilkan di halaman, bukan sunyi."""
     ss = st.session_state
-    db = _database()
+    db = _database(paksa=True)
     if db is None:
-        return
+        ss["pb_muat_galat"] = ss.get("pb_db_galat") or "database belum tersambung"
+        return False
     try:
-        db.bersihkan()
+        try:
+            db.bersihkan()                                     # gagal membersihkan tidak boleh menggagalkan pemuatan
+        except Exception:  # noqa: BLE001
+            pass
         data = db.muat_baris(_pemilik_sheet())
         meta = db.meta_berkas([r["id"] for r in data])
-        baris = []
-        for r in data:
-            try:
-                baris.append(PS.baris_dari_json(r["isi"], r["id"], meta.get(r["id"], [])))
-            except Exception:  # noqa: BLE001  (baris rusak dilewati)
-                continue
-        ss.pb_baris = baris
     except Exception as e:  # noqa: BLE001
-        ss["pb_db_galat"], ss["pb_db_tunda"] = f"{type(e).__name__}: {e}", time.time() + 60
+        ss["pb_muat_galat"] = f"{type(e).__name__}: {str(e)[:200]}"
+        return False
+    baris, rusak = [], 0
+    for r in data:
+        try:
+            baris.append(PS.baris_dari_json(r["isi"], r["id"], meta.get(r["id"], [])))
+        except Exception:  # noqa: BLE001
+            rusak += 1
+    sementara = [r for r in ss.get("pb_baris", []) if r.get("id", 0) < 0]       # baris yang belum sempat masuk database
+    ss.pb_baris = baris + sementara
+    ss.pop("pb_muat_galat", None)
+    ss["pb_muat_rusak"] = rusak
+    return True
+
+
+_AWAL_PERINGATAN_TUNDA = "Baris dan foto dokumentasi ini TIDAK tersimpan di database"
+
+
+def _kirim_tertunda() -> None:
+    """Baris yang gagal masuk database saat dibuat (id negatif) dicoba disimpan lagi, lengkap dengan file dokumentasinya."""
+    ss = st.session_state
+    tunda = ss.get("pb_tunda_simpan") or {}
+    if not tunda or time.time() < ss.get("pb_tunda_coba", 0):
+        return
+    ss["pb_tunda_coba"] = time.time() + 20
+    db = _database(paksa=True)
+    if db is None:
+        return
+    pemilik = str((ss.get("_user") or {}).get("nip") or "")
+    for id_lama, (daftar, nomor) in list(tunda.items()):
+        baris = next((r for r in ss.pb_baris if r.get("id") == id_lama), None)
+        if baris is None:
+            tunda.pop(id_lama, None)
+            continue
+        asli = list(baris.get("peringatan", []))
+        baris["peringatan"] = [x for x in asli if not x.startswith(_AWAL_PERINGATAN_TUNDA)]
+        try:
+            baru_id = db.simpan_baris(PS.baris_ke_json(baris), pemilik=pemilik)
+        except Exception as e:  # noqa: BLE001
+            baris["peringatan"] = asli
+            ss["pb_db_galat"] = f"{type(e).__name__}: {str(e)[:160]}"
+            return
+        berkas, w = PS.simpan_berkas_baris(db, baru_id, daftar, nomor=nomor)
+        baris["peringatan"] = baris["peringatan"] + w
+        baris["id"], baris["berkas"] = baru_id, berkas
+        if w:
+            db.perbarui_baris(baru_id, PS.baris_ke_json(baris))
+        if ss.get("pb_pilih") == id_lama:
+            ss.pb_pilih = baru_id
+        tunda.pop(id_lama, None)
+        st.toast("Baris yang tertunda sudah tersimpan ke database.", icon=":material/cloud_done:")
 
 
 def _init_periksa() -> None:
@@ -1620,11 +1749,14 @@ def _init_periksa() -> None:
     ss.setdefault("pb_baris", [])
     _u = ss.get("_user") or {}
     kunci_muat = f"{_u.get('nip', '')}|{_u.get('peran', '')}"
-    if ss.get("pb_dimuat") != kunci_muat:               # sesi baru, ganti akun, atau peran berubah (mis. admin dicabut)
-        if ss.get("pb_dimuat"):
+    if ss.get("pb_dimuat") != kunci_muat and time.time() >= ss.get("pb_muat_tunda", 0):
+        if ss.get("pb_dimuat"):                         # ganti akun atau peran berubah (mis. admin dicabut)
             ss.pb_baris = []
-        ss.pb_dimuat = kunci_muat
-        _muat_riwayat()
+        if _muat_riwayat():
+            ss.pb_dimuat = kunci_muat
+        else:                                           # gagal: dicoba lagi 15 detik kemudian, alasannya tampil di halaman
+            ss.pb_dimuat, ss["pb_muat_tunda"] = "", time.time() + 15
+    _kirim_tertunda()
     ss.setdefault("pb_seq", 0)
     ss.setdefault("pb_uid", 0)                        # nomor unik baris, dipakai sebagai kunci widget
     ss.setdefault("pb_antrean", [])                   # baris tabel batch: [{"uid", "no"}]
@@ -1806,31 +1938,43 @@ def _pengaturan_batch(umum: PM.Pengaturan, uid: int) -> PM.Pengaturan:
 
 
 def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
-    """Simpan satu baris hasil beserta file dokumentasinya, lalu masukkan ke sheet."""
+    """Simpan satu baris hasil beserta file dokumentasinya, lalu masukkan ke sheet. Penyimpanan dicoba tiga kali; bila tetap
+    gagal, baris tetap tampil di sheet, alasan gagalnya dicatat, dan penyimpanan diulang otomatis di putaran berikutnya."""
     ss = st.session_state
     hasil["rev"], hasil["berkas"] = 0, []
     _u = ss.get("_user")
     if _u:
         hasil["oleh"] = f"{_u['nama']} ({_u['nip']})"
-    db = _database()
+    nomor = PM.nilai_tampil(hasil, "no_dok")
+    db = _database(paksa=True)
+    galat = "" if db is not None else (ss.get("pb_db_galat") or "database belum tersambung")
     if db is not None:
         try:
-            hasil["id"] = db.simpan_baris(PS.baris_ke_json(hasil), pemilik=str((_u or {}).get("nip") or ""))
+            for percobaan in range(3):
+                try:
+                    hasil["id"] = db.simpan_baris(PS.baris_ke_json(hasil), pemilik=str((_u or {}).get("nip") or ""))
+                    break
+                except Exception:  # noqa: BLE001
+                    if percobaan == 2:
+                        raise
+                    time.sleep(0.8 * (percobaan + 1))
             # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres 75%
-            hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas],
-                                                        nomor=PM.nilai_tampil(hasil, "no_dok"))
+            hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas], nomor=nomor)
             if w:
                 hasil["peringatan"] = list(hasil.get("peringatan", [])) + w
                 db.perbarui_baris(hasil["id"], PS.baris_ke_json(hasil))
+            ss.pop("pb_db_galat", None)
         except Exception as e:  # noqa: BLE001
-            ss["pb_db_galat"] = f"{type(e).__name__}: {e}"
+            galat = f"{type(e).__name__}: {str(e)[:160]}"
+            ss["pb_db_galat"] = galat
             if not hasil.get("id"):
                 db = None
     if db is None:
         ss.pb_seq += 1
-        hasil["id"] = -ss.pb_seq                          # id negatif = hanya ada di sesi ini
+        hasil["id"] = -ss.pb_seq                          # id negatif = belum ada di database
         hasil["peringatan"] = list(hasil.get("peringatan", [])) + [
-            "Baris dan foto dokumentasi ini TIDAK tersimpan di database (belum tersambung), jadi hilang saat sesi berakhir."]
+            f"{_AWAL_PERINGATAN_TUNDA} ({galat}). Baris ini dicoba disimpan lagi otomatis; jangan tutup atau muat ulang halaman dulu."]
+        ss.setdefault("pb_tunda_simpan", {})[hasil["id"]] = ([(b.slot, b.nama, b.data) for b in berkas], nomor)
     ss.pb_baris.append(hasil)
     ss.pb_pilih = hasil["id"]
 
@@ -2165,10 +2309,26 @@ def _status_penyimpanan() -> None:
                 st.error(f"Gagal membaca database: {type(e).__name__}: {e}")
 
 
+SUB_PERIKSA = ("Pemeriksaan", "Pembagian Tim")
+
+
 def tampil_pemeriksaan() -> None:
     _init_periksa()
     st.markdown("<style>.block-container{max-width:1380px!important;}</style>", unsafe_allow_html=True)
-    tampil_hero_periksa()
+    sub = st.session_state.get("pb_sub") or SUB_PERIKSA[0]         # nilai pilihan dari putaran sebelumnya (hero ikut berganti)
+    tampil_hero_periksa(sub)
+    sub = st.segmented_control("Sub halaman", SUB_PERIKSA, default=SUB_PERIKSA[0], key="pb_sub",
+                               label_visibility="collapsed", width="stretch") or SUB_PERIKSA[0]
+    if sub == "Pembagian Tim":
+        HT.tampil(agen)
+        return
+    if st.session_state.get("pb_muat_galat"):
+        st.error("Hasil generate 7 hari terakhir belum bisa dimuat dari database, jadi sheet tampak kosong. "
+                 f"Alasan: {st.session_state['pb_muat_galat']}. Sistem mencoba lagi otomatis.")
+        st.button("Coba muat lagi sekarang", key="pb_muat_ulang", icon=":material/refresh:",
+                  on_click=lambda: st.session_state.update(pb_muat_tunda=0, pb_dimuat=False))
+    if st.session_state.get("pb_muat_rusak"):
+        st.warning(f"{st.session_state['pb_muat_rusak']} baris riwayat tidak bisa dibaca dan dilewati.")
     isi = _tabel_batch()
     berhasil, gagal = st.session_state.get("pb_ringkasan", ([], 0))
     if berhasil:
@@ -2213,7 +2373,7 @@ def dialog_ganti_sandi() -> None:
         ulang = st.text_input("Ulangi kata sandi baru", type="password")
         kirim = st.form_submit_button("Simpan", type="primary", width="stretch")
     if kirim:
-        ok, pesan = akun.ganti_sandi(u["id"], lama, baru, ulang, u["nip"])
+        ok, pesan = akun.ganti_sandi(u["id"], lama, baru, ulang, u["nip"], st.session_state.get("_sesi", ""))
         (st.success if ok else st.error)(pesan)
 
 
