@@ -1594,7 +1594,7 @@ def tampil_dashboard(lebar: bool = False) -> None:
 TIPE_GAMBAR = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]
 TIPE_LAINNYA = TIPE_GAMBAR + ["gif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "zip"]
 SLOT_INFO = {                # satu entri = satu kolom pada tabel batch
-    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR, sub="BC 2.5, packing list, pelengkap (wajib)"),
+    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR, sub="BC 2.5, packing list, invoice, pelengkap (wajib)"),
     "label": dict(judul="Foto Label", tipe=TIPE_GAMBAR, sub="Label pada roll, kemasan, atau barang"),
     "barang": dict(judul="Foto Barang", tipe=TIPE_GAMBAR, sub="Barang dan kemasan dari beberapa sisi"),
     "lainnya": dict(judul="Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
@@ -2186,14 +2186,16 @@ def _tab_koreksi() -> None:
                           horizontal=True, format_func=lambda x: f"{x}%", key=pfx + "ti")
         kesimpulan = st.text_area("URAIAN KESIMPULAN (otomatis dari nomor dan tanggal packing list serta tingkat)",
                                   value=r.get("kesimpulan", ""), height=200, key=pfx + "ke")
-        a, b, c = st.columns(3)
+        a, b = st.columns(2)
         kem_p = a.text_input("Jumlah Kemasan yg Diperiksa", value="" if r.get("kemasan_periksa") is None else str(r["kemasan_periksa"]), key=pfx + "kp")
         bar_p = b.text_input("Jumlah Barang yang Diperiksa", value=PM.nilai_tampil(r, "barang_periksa"), key=pfx + "bp")
-        kgm = c.text_input("Konversi ke KGM", value=PM.nilai_tampil(r, "kgm"), key=pfx + "kg")
         a, b = st.columns(2)
         kem_t = a.text_input("Jumlah Kemasan Total se-Dokumen", value=r.get("kemasan_total", ""), key=pfx + "kt")
         bar_t = b.text_input("Jumlah Barang Total se-Dokumen", value=r.get("barang_total", ""), key=pfx + "bt")
-        hitung = st.checkbox("Hitung ulang jumlah barang diperiksa dan KGM dari jumlah kemasan diperiksa di atas",
+        kesesuaian = st.text_area(PM.JUDUL_KESESUAIAN, value=r.get("kesesuaian", ""), height=150, key=pfx + "ks",
+                                  help="Tulis Sesuai, atau Tidak Sesuai diikuti uraian selisihnya. Sel di sheet berwarna merah bila isinya "
+                                       "diawali Tidak Sesuai. Dikosongkan = kuning (belum disimpulkan).")
+        hitung = st.checkbox("Hitung ulang jumlah barang diperiksa dari jumlah kemasan diperiksa di atas",
                              value=False, key=pfx + "hit", disabled=not r.get("_hit"))
         st.caption("Waktu")
         wk = st.columns(4)
@@ -2225,17 +2227,17 @@ def _tab_koreksi() -> None:
         else:
             if bar_p.strip() != PM.nilai_tampil(r, "barang_periksa"):
                 r["barang_periksa"], r["bp_tampil"], r["bp_fmt"] = bar_p.strip(), bar_p.strip(), None
-            if kgm.strip() != PM.nilai_tampil(r, "kgm"):
-                r["kgm"] = PM.baca_angka(kgm)
         r["kemasan_total"], r["barang_total"] = kem_t.strip(), bar_t.strip()
+        r["kesesuaian"] = kesesuaian.strip()
         r["rev"] = r.get("rev", 0) + 1
         _simpan_baris(r)
         st.rerun()
     st.button("Hapus baris ini", key=f"pb_hapus_{r['id']}", icon=":material/delete:", on_click=_hapus_baris, args=(r["id"],))
     st.markdown('<div class="pb-rumus"><b>Cara hitung.</b> Kemasan diperiksa = tingkat % dari kemasan total, dibulatkan ke atas, '
                 'minimal 2 (tidak melebihi total). Barang diperiksa = kemasan diperiksa / kemasan total x total barang, dibulatkan ke atas '
-                'bila berkoma (total semua seri; uraian fokus pada seri terbanyak). Konversi KGM = berat bersih dokumen x kemasan diperiksa / '
-                'kemasan total (satuan KGM dan TNE dikonversi langsung).</div>', unsafe_allow_html=True)
+                'bila berkoma (total semua seri; uraian fokus pada seri terbanyak). Kesesuaian: SEMAR membaca jumlah dan harga pada BC, '
+                'Packing List, dan Invoice per seri barang; sistem yang membandingkan angkanya (toleransi pembulatan 0,05% untuk jumlah dan '
+                '0,1% untuk harga). Kolom kosong bila ada dokumen yang belum diunggah atau angkanya tidak terbaca.</div>', unsafe_allow_html=True)
 
 
 def _tab_ocr() -> None:
