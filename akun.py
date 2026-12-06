@@ -11,6 +11,8 @@ Akun pengguna SEMAR: pendaftaran, masuk (login), persetujuan admin, dan pengelol
     atau pendaftar Pegawai BC pertama bila dijalankan di komputer sendiri.
   - Kata sandi disimpan sebagai hash PBKDF2-SHA256 dengan garam acak (tidak pernah sebagai teks).
   - 5 kali salah berturut-turut mengunci akun selama 15 menit.
+  - Sesi masuk disimpan di database (tabel sesi): setelah halaman di-refresh atau sambungan terputus, pengguna tetap masuk
+    selama tidak diam lebih dari IDLE_MENIT (2 jam). Peramban hanya menyimpan kunci acak; di database hanya hash-nya.
 
 Berkas ini tidak memakai Streamlit. Tabel akun dibuat oleh penyimpanan.py.
 """
@@ -31,6 +33,8 @@ ITERASI = 600_000
 MAKS_GAGAL = 5
 KUNCI_MENIT = 15
 MIN_SANDI = 8
+IDLE_MENIT = 120                 # batas waktu diam: tanpa aktivitas selama ini, pengguna harus masuk lagi
+SENTUH_DETIK = 60                # aktivitas dicatat ke database paling sering sekali per ini
 PANJANG_NIP = 18
 PANJANG_NIK = 16
 PERAN_ADMIN, PERAN_PEGAWAI, PERAN_JASA = "admin", "pegawai", "jasa"
@@ -43,6 +47,7 @@ HALAMAN_PERAN = {
     PERAN_JASA: ("Semar",),
 }
 TABEL = f"{PREFIKS}pengguna"
+TABEL_SESI = f"{PREFIKS}sesi"
 KOLOM_PUBLIK = "id, nip, nama, jabatan, satker, seksi, peran, status, dibuat, masuk_terakhir, whatsapp"
 
 
@@ -230,7 +235,70 @@ class Akun:
         if u["status"] != "aktif":
             return None, "Akun Anda dinonaktifkan. Hubungi admin."
         self.db._q(f"UPDATE {TABEL} SET gagal = 0, terkunci_sampai = 0, masuk_terakhir = ? WHERE id = ?", (sekarang, u["id"]))
-        return {**{k: u[k] for k in ("id", "nip", "nama", "jabatan", "satker", "seksi", "peran")}, "whatsapp": u.get("whatsapp") or ""}, ""
+        return self._data_masuk(u), ""
+
+    @staticmethod
+    def _data_masuk(u: dict) -> dict:
+        return {**{k: u[k] for k in ("id", "nip", "nama", "jabatan", "satker", "seksi", "peran")}, "whatsapp": u.get("whatsapp") or ""}
+
+    # ------------------------------------------------------------------ sesi (tetap masuk setelah refresh, batas diam 2 jam)
+    @staticmethod
+    def _hash_kunci(kunci: str) -> str:
+        return hashlib.sha256((kunci or "").encode("utf-8")).hexdigest()
+
+    def buat_sesi(self, id_: int) -> str:
+        """Sesi baru untuk pengguna; mengembalikan kunci acak untuk disimpan di peramban (database hanya menyimpan hash-nya)."""
+        kunci = secrets.token_urlsafe(32)
+        t = time.time()
+        self.db._q(f"DELETE FROM {TABEL_SESI} WHERE aktif_terakhir < ?", (t - IDLE_MENIT * 60,))      # sesi kedaluwarsa dibuang
+        self.db._q(f"INSERT INTO {TABEL_SESI} (kunci, pengguna_id, dibuat, aktif_terakhir) VALUES (?, ?, ?, ?)",
+                   (self._hash_kunci(kunci), id_, t, t))
+        return kunci
+
+    def pulihkan_sesi(self, kunci: str) -> dict | None:
+        """Pengguna dari kunci sesi bila sesi belum lewat batas diam dan akunnya masih aktif; kalau tidak, None."""
+        if not kunci or len(kunci) > 200:
+            return None
+        h = self._hash_kunci(kunci)
+        r = self.db._q(f"SELECT id, pengguna_id, aktif_terakhir FROM {TABEL_SESI} WHERE kunci = ?", (h,), "satu")
+        if r is None:
+            return None
+        sekarang = time.time()
+        if sekarang - float(r["aktif_terakhir"]) > IDLE_MENIT * 60:
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE id = ?", (r["id"],))
+            return None
+        u = self.db._q(f"SELECT * FROM {TABEL} WHERE id = ?", (r["pengguna_id"],), "satu")
+        if u is None or u["status"] != "aktif":
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE id = ?", (r["id"],))
+            return None
+        self.db._q(f"UPDATE {TABEL_SESI} SET aktif_terakhir = ? WHERE id = ?", (sekarang, r["id"]))
+        return self._data_masuk(self.db._kamus(u))
+
+    def sentuh_sesi(self, kunci: str) -> bool:
+        """Catat aktivitas. False bila sesi sudah tidak ada atau sudah lewat batas diam (pengguna harus masuk lagi)."""
+        if not kunci:
+            return False
+        h = self._hash_kunci(kunci)
+        r = self.db._q(f"SELECT id, aktif_terakhir FROM {TABEL_SESI} WHERE kunci = ?", (h,), "satu")
+        if r is None:
+            return False
+        sekarang = time.time()
+        if sekarang - float(r["aktif_terakhir"]) > IDLE_MENIT * 60:
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE id = ?", (r["id"],))
+            return False
+        self.db._q(f"UPDATE {TABEL_SESI} SET aktif_terakhir = ? WHERE id = ?", (sekarang, r["id"]))
+        return True
+
+    def akhiri_sesi(self, kunci: str) -> None:
+        if kunci:
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE kunci = ?", (self._hash_kunci(kunci),))
+
+    def akhiri_semua_sesi(self, id_: int, kecuali: str = "") -> None:
+        """Akhiri semua sesi akun; `kecuali` = kunci sesi yang tetap dipertahankan (sesi yang sedang dipakai mengganti sandi)."""
+        if kecuali:
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE pengguna_id = ? AND kunci <> ?", (id_, self._hash_kunci(kecuali)))
+        else:
+            self.db._q(f"DELETE FROM {TABEL_SESI} WHERE pengguna_id = ?", (id_,))
 
     def masih_berlaku(self, id_: int) -> dict | None:
         """Data terbaru pengguna bila akunnya masih aktif (dipakai agar akun yang dinonaktifkan langsung tertutup)."""
@@ -245,6 +313,8 @@ class Akun:
         if status not in ("aktif", "menunggu", "nonaktif"):
             raise ValueError(status)
         self.db._q(f"UPDATE {TABEL} SET status = ? WHERE id = ?", (status, id_))
+        if status != "aktif":
+            self.akhiri_semua_sesi(id_)
 
     def atur_peran(self, id_: int, peran: str) -> None:
         if peran not in PERAN:
@@ -258,10 +328,11 @@ class Akun:
         self.db._q(f"UPDATE {TABEL} SET whatsapp = ? WHERE id = ?", (wa, id_))
         return True, "Nomor WhatsApp disimpan."
 
-    def atur_sandi(self, id_: int, sandi_baru: str) -> None:
+    def atur_sandi(self, id_: int, sandi_baru: str, sesi_tetap: str = "") -> None:
         self.db._q(f"UPDATE {TABEL} SET sandi = ?, gagal = 0, terkunci_sampai = 0 WHERE id = ?", (hash_sandi(sandi_baru), id_))
+        self.akhiri_semua_sesi(id_, sesi_tetap)
 
-    def ganti_sandi(self, id_: int, lama: str, baru: str, ulang: str, nip: str) -> tuple[bool, str]:
+    def ganti_sandi(self, id_: int, lama: str, baru: str, ulang: str, nip: str, sesi_tetap: str = "") -> tuple[bool, str]:
         r = self.db._q(f"SELECT sandi FROM {TABEL} WHERE id = ?", (id_,), "satu")
         if r is None or not cek_sandi(lama, r["sandi"]):
             return False, "Kata sandi lama salah."
@@ -271,8 +342,9 @@ class Akun:
             return False, "Kata sandi tidak boleh mengandung NIP."
         if baru != ulang:
             return False, "Ulangi kata sandi tidak sama."
-        self.atur_sandi(id_, baru)
+        self.atur_sandi(id_, baru, sesi_tetap)
         return True, "Kata sandi diganti."
 
     def hapus(self, id_: int) -> None:
+        self.akhiri_semua_sesi(id_)
         self.db._q(f"DELETE FROM {TABEL} WHERE id = ?", (id_,))

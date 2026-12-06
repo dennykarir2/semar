@@ -42,6 +42,8 @@ _SKEMA_SQLITE = [
     "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pegawai', "
     "status TEXT NOT NULL DEFAULT 'menunggu', gagal INTEGER NOT NULL DEFAULT 0, terkunci_sampai REAL NOT NULL DEFAULT 0, "
     "dibuat REAL NOT NULL, masuk_terakhir REAL, whatsapp TEXT)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}sesi (id INTEGER PRIMARY KEY AUTOINCREMENT, kunci TEXT NOT NULL UNIQUE, "
+    "pengguna_id INTEGER NOT NULL, dibuat REAL NOT NULL, aktif_terakhir REAL NOT NULL)",
 ]
 _SKEMA_POSTGRES = [
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}baris (id BIGSERIAL PRIMARY KEY, isi TEXT NOT NULL, "
@@ -53,6 +55,8 @@ _SKEMA_POSTGRES = [
     "nama TEXT NOT NULL, jabatan TEXT, satker TEXT, seksi TEXT, sandi TEXT NOT NULL, peran TEXT NOT NULL DEFAULT 'pegawai', "
     "status TEXT NOT NULL DEFAULT 'menunggu', gagal INTEGER NOT NULL DEFAULT 0, terkunci_sampai DOUBLE PRECISION NOT NULL DEFAULT 0, "
     "dibuat DOUBLE PRECISION NOT NULL, masuk_terakhir DOUBLE PRECISION, whatsapp TEXT)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}sesi (id BIGSERIAL PRIMARY KEY, kunci TEXT NOT NULL UNIQUE, "
+    "pengguna_id BIGINT NOT NULL, dibuat DOUBLE PRECISION NOT NULL, aktif_terakhir DOUBLE PRECISION NOT NULL)",
 ]
 _KOLOM_META = "id, baris_id, slot, nama, mime, ukuran, mini, dibuat"     # tanpa 'data' agar ringan
 
@@ -93,7 +97,14 @@ class Penyimpanan:
             from psycopg.rows import dict_row
         except ImportError as e:
             raise GalatPenyimpanan("Paket psycopg belum terpasang. Tambahkan 'psycopg[binary]' pada requirements.txt.") from e
-        return psycopg.connect(self._dsn, row_factory=dict_row, connect_timeout=20)
+        galat = None
+        for percobaan in range(3):               # database serverless (Neon) kadang butuh beberapa detik untuk bangun
+            try:
+                return psycopg.connect(self._dsn, row_factory=dict_row, connect_timeout=20)
+            except psycopg.OperationalError as e:
+                galat = e
+                time.sleep(0.8 * (percobaan + 1))
+        raise galat
 
     def _q(self, sql: str, params: tuple = (), hasil: str | None = None):
         """Jalankan satu perintah SQL pada koneksi sekali pakai. hasil: 'semua' | 'satu' | None."""
@@ -348,10 +359,15 @@ def simpan_berkas_baris(db: Penyimpanan, baris_id: int, daftar: list[tuple[str, 
             peringatan.append(f"{nama} tidak disimpan di dokumentasi karena lebih dari {MAKS_BYTE_BERKAS // (1024 * 1024)} MB.")
             continue
         n, mime, isi, mini = siapkan_untuk_simpan(nama, data, nomor)
-        try:
-            meta.append(db.simpan_berkas(baris_id, slot, n, mime, isi, mini))
-        except Exception as e:      # noqa: BLE001
-            peringatan.append(f"{nama} gagal disimpan di dokumentasi ({type(e).__name__}).")
+        for percobaan in range(2):          # sekali lagi bila gagal (sambungan database sesaat putus)
+            try:
+                meta.append(db.simpan_berkas(baris_id, slot, n, mime, isi, mini))
+                break
+            except Exception as e:      # noqa: BLE001
+                if percobaan:
+                    peringatan.append(f"{nama} gagal disimpan di dokumentasi ({type(e).__name__}: {str(e)[:140]}).")
+                else:
+                    time.sleep(0.8)
     return meta, peringatan
 
 
