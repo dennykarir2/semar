@@ -44,6 +44,18 @@ _SKEMA_SQLITE = [
     "dibuat REAL NOT NULL, masuk_terakhir REAL, whatsapp TEXT)",
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}sesi (id INTEGER PRIMARY KEY AUTOINCREMENT, kunci TEXT NOT NULL UNIQUE, "
     "pengguna_id INTEGER NOT NULL, dibuat REAL NOT NULL, aktif_terakhir REAL NOT NULL)",
+    # data induk lokasi perusahaan dan jarak rute antar perusahaan (Pembagian Tim); tidak ikut dihapus setelah 7 hari
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}lokasi (kunci TEXT PRIMARY KEY, nama TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, "
+    "alamat TEXT, sumber TEXT, diubah REAL NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}jarak (asal TEXT NOT NULL, tujuan TEXT NOT NULL, meter REAL NOT NULL, sumber TEXT, "
+    "diubah REAL NOT NULL, PRIMARY KEY (asal, tujuan))",
+    # riwayat klasifikasi SEMAR CODE (7 hari, per pemilik)
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}hs (id INTEGER PRIMARY KEY AUTOINCREMENT, pemilik TEXT, dibuat REAL NOT NULL, "
+    "ringkas TEXT NOT NULL, isi TEXT NOT NULL)",
+    # SHIFT KEK: daftar pegawai dan pengaturan (kunci-nilai) serta jadwal tersimpan (90 hari)
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}shift_kv (kunci TEXT PRIMARY KEY, isi TEXT NOT NULL, diubah REAL NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}shift_jadwal (id INTEGER PRIMARY KEY AUTOINCREMENT, pemilik TEXT, dibuat REAL NOT NULL, "
+    "periode TEXT NOT NULL, isi TEXT NOT NULL)",
 ]
 _SKEMA_POSTGRES = [
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}baris (id BIGSERIAL PRIMARY KEY, isi TEXT NOT NULL, "
@@ -57,6 +69,15 @@ _SKEMA_POSTGRES = [
     "dibuat DOUBLE PRECISION NOT NULL, masuk_terakhir DOUBLE PRECISION, whatsapp TEXT)",
     f"CREATE TABLE IF NOT EXISTS {PREFIKS}sesi (id BIGSERIAL PRIMARY KEY, kunci TEXT NOT NULL UNIQUE, "
     "pengguna_id BIGINT NOT NULL, dibuat DOUBLE PRECISION NOT NULL, aktif_terakhir DOUBLE PRECISION NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}lokasi (kunci TEXT PRIMARY KEY, nama TEXT NOT NULL, lat DOUBLE PRECISION NOT NULL, "
+    "lng DOUBLE PRECISION NOT NULL, alamat TEXT, sumber TEXT, diubah DOUBLE PRECISION NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}jarak (asal TEXT NOT NULL, tujuan TEXT NOT NULL, meter DOUBLE PRECISION NOT NULL, "
+    "sumber TEXT, diubah DOUBLE PRECISION NOT NULL, PRIMARY KEY (asal, tujuan))",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}hs (id BIGSERIAL PRIMARY KEY, pemilik TEXT, dibuat DOUBLE PRECISION NOT NULL, "
+    "ringkas TEXT NOT NULL, isi TEXT NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}shift_kv (kunci TEXT PRIMARY KEY, isi TEXT NOT NULL, diubah DOUBLE PRECISION NOT NULL)",
+    f"CREATE TABLE IF NOT EXISTS {PREFIKS}shift_jadwal (id BIGSERIAL PRIMARY KEY, pemilik TEXT, dibuat DOUBLE PRECISION NOT NULL, "
+    "periode TEXT NOT NULL, isi TEXT NOT NULL)",
 ]
 _KOLOM_META = "id, baris_id, slot, nama, mime, ukuran, mini, dibuat"     # tanpa 'data' agar ringan
 
@@ -193,6 +214,97 @@ class Penyimpanan:
         return {"id": int(r["id"]), "baris_id": baris_id, "slot": slot, "nama": nama, "mime": mime,
                 "ukuran": len(data), "mini": mini, "dibuat": t}
 
+    # ------------------------------------------------------------------ lokasi dan jarak antar perusahaan (Pembagian Tim)
+    def lokasi_semua(self) -> dict[str, dict]:
+        """{kunci perusahaan: {nama, lat, lng, alamat, sumber}}"""
+        r = self._q(f"SELECT kunci, nama, lat, lng, alamat, sumber FROM {PREFIKS}lokasi", (), "semua")
+        return {x["kunci"]: {"nama": x["nama"], "lat": float(x["lat"]), "lng": float(x["lng"]),
+                             "alamat": x["alamat"] or "", "sumber": x["sumber"] or ""} for x in (self._kamus(y) for y in r)}
+
+    def lokasi_simpan(self, kunci: str, nama: str, lat: float, lng: float, alamat: str = "", sumber: str = "manual") -> None:
+        """Simpan (atau perbarui) lokasi satu perusahaan. Jarak rute lama perusahaan itu dibuang karena sudah tidak berlaku."""
+        self._q(f"INSERT INTO {PREFIKS}lokasi (kunci, nama, lat, lng, alamat, sumber, diubah) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (kunci) DO UPDATE SET nama = excluded.nama, lat = excluded.lat, lng = excluded.lng, "
+                "alamat = excluded.alamat, sumber = excluded.sumber, diubah = excluded.diubah",
+                (kunci, nama, float(lat), float(lng), alamat or "", sumber, time.time()))
+        self._q(f"DELETE FROM {PREFIKS}jarak WHERE asal = ? OR tujuan = ?", (kunci, kunci))
+
+    def lokasi_hapus(self, kunci: str) -> None:
+        self._q(f"DELETE FROM {PREFIKS}lokasi WHERE kunci = ?", (kunci,))
+        self._q(f"DELETE FROM {PREFIKS}jarak WHERE asal = ? OR tujuan = ?", (kunci, kunci))
+
+    def jarak_semua(self) -> dict[tuple[str, str], float]:
+        """{(kunci asal, kunci tujuan): meter} jarak rute (Google Maps) yang sudah tersimpan."""
+        r = self._q(f"SELECT asal, tujuan, meter FROM {PREFIKS}jarak", (), "semua")
+        return {(x["asal"], x["tujuan"]): float(x["meter"]) for x in (self._kamus(y) for y in r)}
+
+    def jarak_simpan(self, baris: list[tuple[str, str, float]], sumber: str = "google") -> None:
+        t = time.time()
+        for asal, tujuan, meter in baris:
+            self._q(f"INSERT INTO {PREFIKS}jarak (asal, tujuan, meter, sumber, diubah) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (asal, tujuan) DO UPDATE SET meter = excluded.meter, sumber = excluded.sumber, diubah = excluded.diubah",
+                    (asal, tujuan, float(meter), sumber, t))
+
+    # ------------------------------------------------------------------ riwayat SEMAR CODE (7 hari)
+    def hs_simpan(self, pemilik: str, ringkas: str, isi: str) -> int:
+        r = self._q(f"INSERT INTO {PREFIKS}hs (pemilik, dibuat, ringkas, isi) VALUES (?, ?, ?, ?) RETURNING id",
+                    (pemilik or None, time.time(), ringkas[:300], isi), "satu")
+        return int(r["id"])
+
+    def hs_riwayat(self, pemilik: str | None, batas: int = 40) -> list[dict]:
+        """Riwayat terbaru (tanpa isi lengkap). pemilik None = semua (admin)."""
+        batas_waktu = time.time() - 7 * 86400
+        if pemilik is None:
+            r = self._q(f"SELECT id, pemilik, dibuat, ringkas FROM {PREFIKS}hs WHERE dibuat >= ? ORDER BY id DESC LIMIT {int(batas)}",
+                        (batas_waktu,), "semua")
+        else:
+            r = self._q(f"SELECT id, pemilik, dibuat, ringkas FROM {PREFIKS}hs WHERE dibuat >= ? AND pemilik = ? ORDER BY id DESC LIMIT {int(batas)}",
+                        (batas_waktu, pemilik), "semua")
+        return [self._kamus(x) for x in r]
+
+    def hs_ambil(self, id_: int, pemilik: str | None) -> dict | None:
+        r = self._q(f"SELECT id, pemilik, dibuat, ringkas, isi FROM {PREFIKS}hs WHERE id = ?", (int(id_),), "satu")
+        if r is None:
+            return None
+        d = self._kamus(r)
+        return d if pemilik is None or d.get("pemilik") == pemilik else None
+
+    def hs_hapus(self, id_: int, pemilik: str | None) -> None:
+        if pemilik is None:
+            self._q(f"DELETE FROM {PREFIKS}hs WHERE id = ?", (int(id_),))
+        else:
+            self._q(f"DELETE FROM {PREFIKS}hs WHERE id = ? AND pemilik = ?", (int(id_), pemilik))
+
+    # ------------------------------------------------------------------ SHIFT KEK
+    def kv_ambil(self, kunci: str) -> str | None:
+        r = self._q(f"SELECT isi FROM {PREFIKS}shift_kv WHERE kunci = ?", (kunci,), "satu")
+        return None if r is None else self._kamus(r)["isi"]
+
+    def kv_simpan(self, kunci: str, isi: str) -> None:
+        self._q(f"INSERT INTO {PREFIKS}shift_kv (kunci, isi, diubah) VALUES (?, ?, ?) "
+                "ON CONFLICT (kunci) DO UPDATE SET isi = excluded.isi, diubah = excluded.diubah", (kunci, isi, time.time()))
+
+    def shift_simpan(self, pemilik: str, periode: str, isi: str, ganti_id: int | None = None) -> int:
+        """Simpan jadwal; bila ganti_id diberikan dan ada, jadwal itu diperbarui (suntingan manual) alih-alih membuat baru."""
+        if ganti_id:
+            self._q(f"UPDATE {PREFIKS}shift_jadwal SET isi = ?, periode = ? WHERE id = ?", (isi, periode, int(ganti_id)))
+            if self._q(f"SELECT id FROM {PREFIKS}shift_jadwal WHERE id = ?", (int(ganti_id),), "satu") is not None:
+                return int(ganti_id)
+        r = self._q(f"INSERT INTO {PREFIKS}shift_jadwal (pemilik, dibuat, periode, isi) VALUES (?, ?, ?, ?) RETURNING id",
+                    (pemilik or None, time.time(), periode[:80], isi), "satu")
+        return int(r["id"])
+
+    def shift_riwayat(self, batas: int = 30) -> list[dict]:
+        r = self._q(f"SELECT id, pemilik, dibuat, periode FROM {PREFIKS}shift_jadwal ORDER BY id DESC LIMIT {int(batas)}", (), "semua")
+        return [self._kamus(x) for x in r]
+
+    def shift_ambil(self, id_: int) -> dict | None:
+        r = self._q(f"SELECT id, pemilik, dibuat, periode, isi FROM {PREFIKS}shift_jadwal WHERE id = ?", (int(id_),), "satu")
+        return None if r is None else self._kamus(r)
+
+    def shift_hapus(self, id_: int) -> None:
+        self._q(f"DELETE FROM {PREFIKS}shift_jadwal WHERE id = ?", (int(id_),))
+
     def meta_berkas(self, baris_ids: list[int]) -> dict[int, list[dict]]:
         if not baris_ids:
             return {}
@@ -222,6 +334,8 @@ class Penyimpanan:
         self._q(f"DELETE FROM {PREFIKS}berkas WHERE dibuat < ?", (batas,))
         self._q(f"DELETE FROM {PREFIKS}baris WHERE dibuat < ?", (batas,))
         self._q(f"DELETE FROM {PREFIKS}berkas WHERE baris_id NOT IN (SELECT id FROM {PREFIKS}baris)")
+        self._q(f"DELETE FROM {PREFIKS}hs WHERE dibuat < ?", (batas,))
+        self._q(f"DELETE FROM {PREFIKS}shift_jadwal WHERE dibuat < ?", (time.time() - 90 * 86400,))     # jadwal shift disimpan 90 hari
 
     def ringkas(self, pemilik: str | None = None) -> dict:
         """Jumlah baris dan file; pemilik=None menghitung semuanya (admin)."""

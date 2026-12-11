@@ -90,9 +90,28 @@ Di halaman Pemeriksaan Barang ada dua sub halaman: **Pemeriksaan** (seperti bias
 - Foto/PDF dibaca OCR dan SEMAR (DeepSeek, sama seperti Pemeriksaan); jumlah dokumen per perusahaan dihitung oleh program, bukan oleh AI. Excel/CSV dibaca langsung tanpa AI.
 - Sheet 1: perusahaan x BC25, BC27, BC41, BC261, BC262, dan kolom Tim (dropdown Tim 1 / Tim 2). Pembagian awal dibuat seimbang; bisa diubah.
 - Sheet 2: hasil pembagian per tim, berubah seketika saat Tim dipilih. Tombol **Cetak**, **Kirim foto ke WhatsApp**, dan **Unduh foto**.
-- Berkas baru yang harus ikut diunggah ke GitHub: `halaman_tim.py` dan `pembagian_tim.py`. Folder `_komponen_tempel/` dibuat otomatis seperti `_komponen_sheet/`.
+- Berkas baru yang harus ikut diunggah ke GitHub: `halaman_tim.py`, `pembagian_tim.py`, dan `jarak_tim.py`. Folder `_komponen_tempel/` dibuat otomatis seperti `_komponen_sheet/`.
+- **Kriteria pembagian:** (1) jumlah dokumen dibagi sesuai proporsi jumlah anggota tiap tim (isi Anggota Tim 1 dan Tim 2); (2) di antara pembagian yang jumlahnya seimbang, dipilih yang perusahaannya paling berdekatan di Kawasan Industri Kendal. Pengaturan **Prioritas pembagian** menentukan seberapa besar selisih jumlah yang masih diterima demi kedekatan.
+- **Lokasi dan jarak:** isi lokasi tiap perusahaan (koordinat atau tautan Google Maps) di kotak "Lokasi dan jarak perusahaan". Lokasi dan jarak rute disimpan di database untuk semua pengguna dan tidak ikut terhapus setelah 7 hari. Tanpa kunci Google Maps, jarak dihitung dari koordinat sebagai perkiraan (garis lurus x 1,3). Dengan `GOOGLE_MAPS_API_KEY` pada Secrets (aktifkan Places API (New) dan Routes API), tombol "Cari lokasi di Google Maps" dan "Ambil jarak rute Google Maps" tersedia; Google menagih per permintaan, jarak yang sudah diambil tidak dihitung ulang.
 - Data Pembagian Tim hanya ada selama sesi (tidak masuk database) dan hilang bila halaman dimuat ulang.
 - Kirim ke WhatsApp: di HP membuka lembar bagikan; di komputer foto disalin ke clipboard lalu ditempel (Ctrl+V) di chat WhatsApp Web, atau diunduh bila peramban tidak mengizinkan.
+
+## SEMAR CODE (klasifikasi HS Code)
+Halaman **SEMAR CODE** (Admin dan Pegawai BC) menentukan HS Code dari foto barang, foto label/spesifikasi, dan keterangan tambahan (bahan, material, kegunaan, dst.). Hasilnya tersusun: 1) Identifikasi barang, 2) Analisis klasifikasi (menurut KUMHS: Seksi/Bab, pos, subpos, pos tarif, beserta alternatif yang ditolak), 3) Kesimpulan klasifikasi, 4) Tarif dan regulasi.
+- **Dasar:** KUMHS (ketentuan 1 sampai 6, tertanam), serta BTKI, Catatan Seksi/Bab, Penjelasan HS (explanatory notes), yurisprudensi, dan preseden internal BC yang Anda isi di berkas **`referensi_hs.xlsx`** (satu folder dengan `app_web.py`; templatnya ada di paket ini). Berkas itu memuat data Anda, jadi simpan di repositori PRIVAT. Isi dari sumber resmi yang Anda berhak memakainya.
+- **Pengamanan:** kode kesimpulan harus ada di BTKI yang dimuat dan berupa pos tarif akhir; setiap dasar dikutip dengan nomor rujukan; tarif dan larangan/pembatasan hanya diambil dari data (tidak dari AI); tingkat keyakinan diturunkan otomatis bila dasarnya hanya KUMHS dan uraian BTKI, ada informasi barang yang belum diketahui, ada pernyataan tanpa rujukan, atau ada putusan/preseden yang bertentangan. Bila belum cukup dasar, SEMAR menolak menyimpulkan.
+- **Tanpa BTKI:** SEMAR CODE hanya memberi indikasi yang diberi tanda TIDAK TERVERIFIKASI dan tidak menampilkan tarif.
+- **Bukan jaminan 100%:** klasifikasi bisa bergantung pada uji laboratorium dan penilaian pejabat. Hasil adalah bantuan analisis, bukan penetapan resmi.
+- **Riwayat:** hasil tersimpan 7 hari di database (per akun; admin melihat semua). Foto tidak disimpan.
+- Berkas baru: `kode_hs.py`, `halaman_code.py`, dan `referensi_hs.xlsx`. Berkas referensi bisa diperbarui di GitHub; atau pakai tombol Muat ulang referensi.
+
+## SHIFT KEK (jadwal shift bulanan)
+Halaman **SHIFT KEK** (Admin dan Pegawai BC) menyusun jadwal shift satu periode (bawaan 28 hari) dalam sheet seperti contoh: P hijau, M1 dan M2 biru, OFF oranye, cuti abu-abu, Sabtu/Minggu/tanggal merah di header merah muda, dan baris ringkasan jumlah petugas per hari.
+- **Aturan dari contoh:** hari kerja P 5 (boleh 6), hari libur dan tanggal merah P 2, M1 4, M2 4 (semua bisa diubah di halaman). M1 selalu disusul M2 keesokan harinya; M1 pada hari terakhir periode menjadi M2 pada hari pertama periode berikutnya (centang **Lanjutan malam**, atau tombol **Lanjut ke periode berikutnya**). Jenis pegawai: **Shift**, **Perbantuan** (ikut rotasi, biasanya dibatasi masa aktifnya), **Tetap Pagi** (P hari kerja, libur Sabtu/Minggu/tanggal merah, tidak dihitung pada kebutuhan).
+- **Request per pegawai (WAJIB kecuali diawali "usahakan"):** `libur sabtu minggu; libur 9-11; cuti tahunan 21-23; CAP 14-18; tidak malam; aktif sampai 19; usahakan libur 14; pagi tanggal 12; malam 15-16`. Kode cuti: CT, CAP, CS, ST, LP. Tafsiran tiap request ditampilkan sebelum jadwal disusun; bagian yang tidak dipahami dilaporkan.
+- **Penyusunan:** OR-Tools CP-SAT (`ortools` ada di requirements.txt). Beban kerja, pasangan malam, dan kerja di hari libur dibagi adil menurut hari tersedia. Kebutuhan bersifat target: bila request atau jumlah pegawai tidak cukup, jadwal tetap dibuat dan kekurangannya dilaporkan per hari. Setiap sel bisa disesuaikan manual, dan aturan diperiksa otomatis.
+- **Keluaran:** sheet siap cetak (A4 lanskap) dan Excel (.xlsx) dengan sheet Jadwal, Rekap per pegawai, dan Catatan. Daftar pegawai dan pengaturan tersimpan di database; jadwal tersimpan 90 hari.
+- Berkas baru: `halaman_shift.py` dan `jadwal_shift.py`.
 
 ## Yang perlu Anda ketahui
 - **Tidur otomatis.** Aplikasi tanpa kunjungan 12 jam akan tidur. Buka alamatnya dan klik "Yes, get this app back up!" (sekitar satu menit).

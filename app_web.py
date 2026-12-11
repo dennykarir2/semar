@@ -79,7 +79,12 @@ if _HILANG:
 try:
     import dashboard as DB
     import akun as AK
+    import halaman_code as HC
+    import halaman_shift as HSH
     import halaman_tim as HT
+    import jarak_tim as JTIM       # noqa: F401  (dipakai halaman_tim.py)
+    import jadwal_shift as JSH     # noqa: F401  (dipakai halaman_shift.py)
+    import kode_hs as KHS          # noqa: F401  (dipakai halaman_code.py)
     import latar as LATAR
     import pemeriksaan as PM
     import pembagian_tim as PT      # noqa: F401  (dipakai halaman_tim.py)
@@ -88,9 +93,9 @@ try:
 except ImportError as e:  # berkas pendukung belum disalin ke folder ini
     st.error("Berkas pendukung belum lengkap, jadi aplikasi web belum bisa berjalan.")
     st.markdown(
-        "Salin **delapan berkas** ini ke folder SEMAR (satu folder dengan `app_web.py`):\n"
+        "Salin **tiga belas berkas** ini ke folder SEMAR (satu folder dengan `app_web.py`):\n"
         "- `dashboard.py`\n- `peta_wilayah.py`\n- `pemeriksaan.py`\n- `penyimpanan.py`\n- `akun.py`\n- `latar.py`\n"
-        "- `halaman_tim.py`\n- `pembagian_tim.py`\n\nLalu jalankan ulang SEMAR.")
+        "- `halaman_tim.py`\n- `pembagian_tim.py`\n- `jarak_tim.py`\n- `halaman_code.py`\n- `kode_hs.py`\n- `halaman_shift.py`\n- `jadwal_shift.py`\n\nLalu jalankan ulang SEMAR.")
     st.code(f"Penyebab: {e}", language="text")
     st.stop()
 
@@ -1217,7 +1222,7 @@ def gerbang_login() -> None:
                 st.error(pesan)
         with tab_daftar:
             jenis_lbl = st.radio("Daftar sebagai", ["Pegawai BC", "Pengguna Jasa"], horizontal=True, key="daftar_jenis",
-                                 help="Pegawai BC: Dashboard, Semar, dan Pemeriksaan Barang (memakai NIP). "
+                                 help="Pegawai BC: Dashboard, Semar, Pemeriksaan Barang, SEMAR CODE, dan SHIFT KEK (memakai NIP). "
                                       "Pengguna Jasa: hanya chat Semar (memakai NIK).")
             jenis = AK.PERAN_JASA if jenis_lbl == "Pengguna Jasa" else AK.PERAN_PEGAWAI
             label_id, panjang_id = AK.label_id(jenis), AK.PANJANG_NIK if jenis == AK.PERAN_JASA else AK.PANJANG_NIP
@@ -1253,6 +1258,8 @@ HALAMAN = [
     ("Dashboard", ":material/space_dashboard:"),
     ("Semar", ":material/forum:"),
     ("Pemeriksaan Barang", ":material/inventory_2:"),
+    ("SEMAR CODE", ":material/manage_search:"),
+    ("SHIFT KEK", ":material/calendar_month:"),
 ]
 HALAMAN_ADMIN = [("Pengguna", ":material/group:")]
 
@@ -1264,7 +1271,7 @@ def _peran() -> str | None:
 
 def daftar_halaman() -> list[tuple[str, str]]:
     """Halaman yang boleh dibuka akun ini (tampil di sidebar dan menjadi satu-satunya yang bisa dipilih).
-    admin: semua; pegawai: Dashboard, Semar, Pemeriksaan Barang; jasa: Semar. Peran tak dikenal diperlakukan seperti jasa."""
+    admin: semua; pegawai: Dashboard, Semar, Pemeriksaan Barang, SEMAR CODE, SHIFT KEK; jasa: Semar. Peran tak dikenal diperlakukan seperti jasa."""
     u = st.session_state.get("_user")
     if not u:                                                   # komputer sendiri tanpa login
         return list(HALAMAN)
@@ -1607,7 +1614,17 @@ _KW_DIALOG = {"on_dismiss": "rerun"} if "on_dismiss" in inspect.signature(st.dia
 
 
 def tampil_hero_periksa(sub: str = "Pemeriksaan") -> None:
-    if sub == "Pembagian Tim":
+    if sub == "SHIFT KEK":
+        label, judul = "Bea Cukai &middot; Jadwal shift bulanan", "SHIFT KEK"
+        uraian = ("Isi periode, daftar pegawai, dan request masing-masing (libur Sabtu-Minggu, libur tanggal tertentu, cuti, dan lainnya). "
+                  "SEMAR membagi shift P, M1, dan M2 secara adil dalam sheet seperti contoh.")
+        pil = "<span>Request tiap pegawai</span><span>Pembagian shift otomatis</span><span>Sheet siap cetak dan Excel</span>"
+    elif sub == "SEMAR CODE":
+        label, judul = "Bea Cukai &middot; Klasifikasi barang (HS Code)", "SEMAR CODE"
+        uraian = ("Foto barang dan label, tulis keterangan. SEMAR menalar klasifikasi menurut KUMHS dengan rujukan BTKI, Catatan, "
+                  "Penjelasan, yurisprudensi, dan preseden internal BC, lengkap dengan tarif dan regulasinya.")
+        pil = "<span>Identifikasi barang</span><span>Analisis klasifikasi</span><span>Kesimpulan, tarif, dan regulasi</span>"
+    elif sub == "Pembagian Tim":
         label, judul = "Bea Cukai &middot; Pembagian tugas pemeriksaan", "PEMBAGIAN TIM"
         uraian = ("Unggah, foto, atau tempel screenshot daftar dokumen. SEMAR menghitung dokumen per perusahaan "
                   "(BC25, BC27, BC41, BC261, BC262) lalu membaginya untuk dua tim.")
@@ -2322,7 +2339,7 @@ def tampil_pemeriksaan() -> None:
     sub = st.segmented_control("Sub halaman", SUB_PERIKSA, default=SUB_PERIKSA[0], key="pb_sub",
                                label_visibility="collapsed", width="stretch") or SUB_PERIKSA[0]
     if sub == "Pembagian Tim":
-        HT.tampil(agen)
+        HT.tampil(agen, _database(), _rahasia("GOOGLE_MAPS_API_KEY"))
         return
     if st.session_state.get("pb_muat_galat"):
         st.error("Hasil generate 7 hari terakhir belum bisa dimuat dari database, jadi sheet tampak kosong. "
@@ -2436,6 +2453,20 @@ def _aksi_admin(aksi: str, id_: int, nilai: str | None = None) -> None:
         akun.hapus(id_)
 
 
+def tampil_semar_code() -> None:
+    st.markdown("<style>.block-container{max-width:1180px!important;}</style>", unsafe_allow_html=True)
+    tampil_hero_periksa("SEMAR CODE")
+    u = st.session_state.get("_user") or {}
+    HC.tampil(agen, _database(), str(u.get("nip") or ""), admin=(not u) or u.get("peran") == AK.PERAN_ADMIN)
+
+
+def tampil_shift_kek() -> None:
+    st.markdown("<style>.block-container{max-width:1500px!important;}</style>", unsafe_allow_html=True)
+    tampil_hero_periksa("SHIFT KEK")
+    u = st.session_state.get("_user") or {}
+    HSH.tampil(_database(), str(u.get("nip") or ""))
+
+
 def tampil_pengguna() -> None:
     """Halaman admin: setujui pendaftar baru dan kelola akun."""
     ss = st.session_state
@@ -2498,7 +2529,7 @@ def tampil_pengguna() -> None:
     r1, r2 = st.columns([3, 1])
     peran_baru = r1.selectbox("Jenis akun", list(AK.PERAN), index=list(AK.PERAN).index(t["peran"]) if t["peran"] in AK.PERAN else 1,
                               format_func=lambda p: AK.LABEL_PERAN[p], key=f"adm_peran_{pilih}",
-                              help="Admin: semua halaman. Pegawai BC: Dashboard, Semar, Pemeriksaan Barang. Pengguna Jasa: hanya Semar.")
+                              help="Admin: semua halaman. Pegawai BC: Dashboard, Semar, Pemeriksaan Barang, SEMAR CODE, SHIFT KEK. Pengguna Jasa: hanya Semar.")
     r2.button("Terapkan", key="adm_peran_btn", on_click=_aksi_admin, args=("ubah_peran", pilih, peran_baru),
               disabled=peran_baru == t["peran"], width="stretch")
 
@@ -2554,6 +2585,12 @@ SEMAR menjawab hanya dari Database Pengetahuan dan website yang ditentukan.</p><
 
 elif mode == "Pemeriksaan Barang":
     tampil_pemeriksaan()
+
+elif mode == "SEMAR CODE":
+    tampil_semar_code()
+
+elif mode == "SHIFT KEK":
+    tampil_shift_kek()
 
 elif mode == "Pengguna":
     tampil_pengguna()
