@@ -42,8 +42,8 @@ PERAN = (PERAN_ADMIN, PERAN_PEGAWAI, PERAN_JASA)
 LABEL_PERAN = {PERAN_ADMIN: "Admin", PERAN_PEGAWAI: "Pegawai BC", PERAN_JASA: "Pengguna Jasa"}
 # halaman yang boleh dibuka tiap peran (nama halaman sama dengan di app_web.py)
 HALAMAN_PERAN = {
-    PERAN_ADMIN: ("Dashboard", "Semar", "Pemeriksaan Barang", "Pengguna"),
-    PERAN_PEGAWAI: ("Dashboard", "Semar", "Pemeriksaan Barang"),
+    PERAN_ADMIN: ("Dashboard", "Semar", "Pemeriksaan Barang", "SEMAR CODE", "SHIFT KEK", "Pengguna"),
+    PERAN_PEGAWAI: ("Dashboard", "Semar", "Pemeriksaan Barang", "SEMAR CODE", "SHIFT KEK"),
     PERAN_JASA: ("Semar",),
 }
 TABEL = f"{PREFIKS}pengguna"
