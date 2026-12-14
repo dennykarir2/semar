@@ -1975,7 +1975,7 @@ def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
                     if percobaan == 2:
                         raise
                     time.sleep(0.8 * (percobaan + 1))
-            # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres 75%
+            # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres paling besar 200 KB per file
             hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas], nomor=nomor)
             if w:
                 hasil["peringatan"] = list(hasil.get("peringatan", [])) + w
@@ -2304,7 +2304,7 @@ def _status_penyimpanan() -> None:
     ss = st.session_state
     with st.expander("Penyimpanan 7 hari", icon=":material/database:"):
         st.caption(f"Foto dokumentasi dan baris sheet disimpan di database selama {PM.MASA_SIMPAN_HARI} hari, lalu dihapus otomatis. "
-                   "Nama file diawali nomor pendaftaran dokumen, dan ukurannya dikompres menjadi paling besar 75% dari aslinya. "
+                   "Nama file diawali nomor pendaftaran dokumen, dan foto serta PDF dikompres menjadi paling besar 200 KB per file. "
                    "Setiap pegawai hanya melihat data hasil generate akunnya sendiri; hanya admin yang melihat semua data.")
         db = _database()
         if db is None:
