@@ -1975,7 +1975,7 @@ def _simpan_hasil(hasil: dict, berkas: list[PM.Berkas]) -> None:
                     if percobaan == 2:
                         raise
                     time.sleep(0.8 * (percobaan + 1))
-            # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres paling besar 200 KB per file
+            # nama file dokumentasi diawali nomor pendaftaran dokumen ("019285 - label plywood.jpg"), ukurannya dikompres menjadi sekitar 10% (paling besar 250 KB, dituju tidak di bawah 50 KB)
             hasil["berkas"], w = PS.simpan_berkas_baris(db, hasil["id"], [(b.slot, b.nama, b.data) for b in berkas], nomor=nomor)
             if w:
                 hasil["peringatan"] = list(hasil.get("peringatan", [])) + w
@@ -2055,10 +2055,13 @@ def _sheet_interaktif(kunci: str, mode: str, in_dialog: bool = False) -> None:
             if ditemukan:
                 ss[f"pb_muat_{kunci}"] = _muat_berkas(ditemukan[0], ditemukan[1], aksi["seq"])
                 st.rerun(scope="fragment" if in_dialog else "app")
-        elif aksi.get("aksi") == "berkas_semua":          # klik sel dokumentasi: semua file pada sel itu diunduh berurutan
+        elif aksi.get("aksi") in ("berkas_semua", "berkas_cetak"):    # sel dokumentasi: siapkan unduh semua, atau cetak semua foto
             daftar = PM.aksi_berkas_semua(ss.pb_baris, aksi)
             if daftar is not None:
-                ss[f"pb_muat_{kunci}"] = _muat_semua_berkas(daftar, aksi["seq"])
+                if aksi.get("aksi") == "berkas_cetak":
+                    ss[f"pb_muat_{kunci}"] = _muat_cetak(daftar, aksi["seq"], aksi.get("id"))
+                else:
+                    ss[f"pb_muat_{kunci}"] = _muat_semua_berkas(daftar, aksi["seq"], siap=bool(aksi.get("awal")), id_baris=aksi.get("id"))
                 st.rerun(scope="fragment" if in_dialog else "app")
         elif PM.terapkan_aksi_sheet(ss.pb_baris, aksi):
             _simpan_baris(next(b for b in ss.pb_baris if b.get("id") == aksi["id"]))
@@ -2080,8 +2083,9 @@ def _muat_berkas(mode: str, meta: dict, token: int) -> dict:
             "b64": base64.b64encode(f["data"]).decode()}
 
 
-def _muat_semua_berkas(daftar: list[dict], token: int) -> dict:
-    """Ambil isi semua file satu sel dokumentasi dari database, berurutan seperti di sel, untuk diunduh satu per satu."""
+def _muat_semua_berkas(daftar: list[dict], token: int, siap: bool = False, id_baris=None) -> dict:
+    """Ambil isi semua file satu sel dokumentasi dari database, berurutan seperti di sel. siap=True: hanya disiapkan di peramban
+    (dipakai saat kursor berhenti di sel) agar klik berikutnya bisa mengunduh seketika; tanpa itu, langsung diunduh setelah tiba."""
     db = _database()
     hasil, hilang = [], 0
     for meta in daftar:
@@ -2094,11 +2098,45 @@ def _muat_semua_berkas(daftar: list[dict], token: int) -> dict:
         if f is None:
             hilang += 1
             continue
-        hasil.append({"nama": f["nama"], "mime": f["mime"], "b64": base64.b64encode(f["data"]).decode()})
+        hasil.append({"fid": meta["id"], "nama": f["nama"], "mime": f["mime"], "b64": base64.b64encode(f["data"]).decode()})
     if not hasil:
-        return {"token": token, "mode": "galat", "pesan": "File sudah kedaluwarsa atau tidak ditemukan"}
+        return {"token": token, "mode": "galat", "pesan": "File sudah kedaluwarsa atau tidak ditemukan", "id": id_baris, "diam": siap}
     pesan = f"{hilang} file tidak ditemukan dan dilewati" if hilang else ""
-    return {"token": token, "mode": "unduh_semua", "berkas": hasil, "pesan": pesan}
+    return {"token": token, "mode": "siap" if siap else "unduh_semua", "berkas": hasil, "pesan": pesan, "id": id_baris,
+            "sig": "-".join(str(m["id"]) for m in daftar)}
+
+
+MAKS_GAMBAR_CETAK = 90      # 10 lembar A4 (9 foto per lembar) per sekali cetak
+
+
+def _muat_cetak(daftar: list[dict], token: int, id_baris) -> dict:
+    """Gambar siap cetak untuk semua file satu sel dokumentasi: hitam putih, resolusi dan kualitas rendah; PDF per halaman."""
+    ss = st.session_state
+    db = _database()
+    gambar, lewat, terpotong = [], 0, False
+    for meta in daftar:
+        f = None
+        if db is not None:
+            try:
+                f = db.ambil_berkas(meta["id"])
+            except Exception as e:  # noqa: BLE001
+                ss["pb_db_galat"] = f"{type(e).__name__}: {e}"
+        halaman = PS.gambar_cetak(f["data"], f["nama"], MAKS_GAMBAR_CETAK - len(gambar)) if f is not None else []
+        if not halaman:
+            lewat += 1
+            continue
+        gambar += [{"nama": f["nama"], "b64": base64.b64encode(h).decode()} for h in halaman]
+        if len(gambar) >= MAKS_GAMBAR_CETAK:
+            terpotong = True
+            break
+    baris = next((b for b in ss.get("pb_baris", []) if b.get("id") == id_baris), {})
+    judul = " · ".join(x for x in (PM.nilai_tampil(baris, "no_dok"), PM.nilai_tampil(baris, "perusahaan")) if x) or "Dokumentasi pemeriksaan"
+    catatan = []
+    if lewat:
+        catatan.append(f"{lewat} file dilewati (bukan foto atau PDF)")
+    if terpotong:
+        catatan.append(f"dibatasi {MAKS_GAMBAR_CETAK} gambar")
+    return {"token": token, "mode": "cetak", "gambar": gambar, "judul": judul[:90], "pesan": "; ".join(catatan), "id": id_baris}
 
 
 DIALOG_CHROME = 170   # px di atas/bawah sheet pada dialog (judul + tombol); ubah bila ada celah atau sheet terpotong
@@ -2304,7 +2342,7 @@ def _status_penyimpanan() -> None:
     ss = st.session_state
     with st.expander("Penyimpanan 7 hari", icon=":material/database:"):
         st.caption(f"Foto dokumentasi dan baris sheet disimpan di database selama {PM.MASA_SIMPAN_HARI} hari, lalu dihapus otomatis. "
-                   "Nama file diawali nomor pendaftaran dokumen, dan foto serta PDF dikompres menjadi paling besar 200 KB per file. "
+                   "Nama file diawali nomor pendaftaran dokumen, dan foto serta PDF dikompres menjadi sekitar 10% dari ukuran aslinya (paling besar 250 KB). "
                    "Setiap pegawai hanya melihat data hasil generate akunnya sendiri; hanya admin yang melihat semua data.")
         db = _database()
         if db is None:

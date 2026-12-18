@@ -1224,7 +1224,7 @@ def aksi_berkas(baris: list[dict], aksi) -> tuple[str, dict] | None:
 def aksi_berkas_semua(baris: list[dict], aksi) -> list[dict] | None:
     """Validasi klik sel file dokumentasi ({'aksi':'berkas_semua','id'}): kembalikan meta semua file pada baris itu,
     berurutan seperti di sel. Hanya baris yang ada di sheet yang bisa diambil."""
-    if not isinstance(aksi, dict) or aksi.get("aksi") != "berkas_semua":
+    if not isinstance(aksi, dict) or aksi.get("aksi") not in ("berkas_semua", "berkas_cetak"):
         return None
     for b in baris:
         if b.get("id") == aksi.get("id"):
@@ -1366,12 +1366,16 @@ def _html_berkas(b: dict) -> str:
             '<button type="button" class="xs-bk-unduh">Unduh</button></span></div>')
     awal = min((f.get("dibuat") or time.time()) for f in daftar)
     sisa = max(0, math.ceil((awal + MASA_SIMPAN_HARI * 86400 - time.time()) / 86400))
-    return f'<div class="xs-bk-daftar">{"".join(item)}</div><div class="xs-bk-sisa">tersimpan {len(daftar)} file, sisa {sisa} hari &middot; klik sel untuk unduh semua</div>'
+    alat = ('<div class="xs-bk-alat"><button type="button" class="xs-alat-semua" title="Unduh semua file di sel ini satu per satu">Unduh Semua</button>'
+            '<button type="button" class="xs-alat-cetak" title="Cetak semua foto di sel ini: 9 foto per lembar A4 portrait, hitam putih, kualitas rendah">Print</button></div>')
+    return (f'{alat}<div class="xs-bk-daftar">{"".join(item)}</div>'
+            f'<div class="xs-bk-sisa">tersimpan {len(daftar)} file, sisa {sisa} hari &middot; klik sel untuk unduh semua</div>')
 
 
 def _sel(b: dict, kunci: str, jenis: str, kosong: set[str]) -> str:
     if jenis == "berkas":
-        return f'<td class="xs-berkas" data-id="{b.get("id", "")}" data-k="{kunci}">{_html_berkas(b)}</td>'
+        sig = "-".join(str(f.get("id")) for f in b.get("berkas") or [])
+        return f'<td class="xs-berkas" data-id="{b.get("id", "")}" data-k="{kunci}" data-sig="{sig}">{_html_berkas(b)}</td>'
     teks = nilai_tampil(b, kunci)
     kelas = ["xs-" + jenis]
     if kunci in kosong:
@@ -1481,6 +1485,11 @@ table.xs .xs-bk-aksi{display:flex;gap:4px;flex:0 0 auto;}
 table.xs .xs-bk button{font:600 11px Arial,sans-serif;padding:3px 8px;border-radius:999px;border:1px solid #BFC6D4;background:#fff;color:#1B2440;cursor:pointer;}
 table.xs .xs-bk button:hover{background:#F58220;border-color:#F58220;color:#1B1204;}
 table.xs .xs-bk-sisa{margin-top:3px;font-size:10.5px;color:#7C86A3;}
+table.xs .xs-bk-alat{display:flex;gap:5px;margin:0 0 4px;}
+table.xs .xs-bk-alat button{flex:1 1 0;font:700 11px Arial,sans-serif;padding:4px 6px;border-radius:7px;border:1px solid #F58220;background:#FFF3E2;color:#8A4300;cursor:pointer;white-space:nowrap;}
+table.xs .xs-bk-alat button:hover{background:#F58220;color:#1B1204;}
+table.xs .xs-bk-alat .xs-alat-cetak{border-color:#0A1F44;background:#EAF0FF;color:#0A1F44;}
+table.xs .xs-bk-alat .xs-alat-cetak:hover{background:#0A1F44;color:#fff;}
 table.xs .xs-bk-kosong{color:#9AA3B8;font-size:11.5px;}
 div[role="dialog"]:has(.xs-penuh){width:90vw!important;max-width:90vw!important;}
 .xs-penuh{height:0;}
@@ -1552,11 +1561,11 @@ __CSS__
     }
     return a.tinggi || 460;
   }
-  function info(label, teks) {
+  function info(label, teks, ms) {
     toast.textContent = label + (teks ? ": " + teks.replace(/\s+/g, " ").slice(0, 60) : "");
     toast.className = "tampil";
     clearTimeout(wToast);
-    wToast = setTimeout(function () { toast.className = ""; }, 1500);
+    wToast = setTimeout(function () { toast.className = ""; }, ms || 1500);
   }
   function salin(teks) {
     var ok = false;
@@ -1579,28 +1588,89 @@ __CSS__
 
   // ---- file dokumentasi: Lihat (pratinjau di dalam sheet) dan Unduh (langsung)
   var sudahToken = 0, urlAktif = null;
-  function kirimBerkas(mode, fid, nama) {
+  // Peramban hanya mengizinkan unduhan yang dimulai LANGSUNG di dalam klik pengguna. Unduhan yang baru dimulai setelah
+  // data tiba dari server (beberapa detik kemudian) dibuang. Karena itu isi file satu sel disiapkan lebih dulu (saat
+  // kursor berhenti di sel atau jari menyentuhnya), lalu klik memulai semua unduhan seketika, berurutan seperti di sel.
+  var cacheBk = {}, diminta = {}, menunggu = {};     // per id baris: {sig, berkas[{fid, nama, mime, b64}]} / sig yang sedang diminta
+  function sigSel(td) { return td ? (td.getAttribute("data-sig") || "") : ""; }
+  function idSel(td) { return parseInt(td.getAttribute("data-id"), 10); }
+  function kirimSemua(id) {                          // minta isi semua file satu sel; hanya disiapkan, diunduh pada klik berikutnya
+    hitung += 1;
+    kirim("streamlit:setComponentValue", {dataType: "json", value: {
+      aksi: "berkas_semua", id: id, awal: true, seq: Date.now() * 1000 + (hitung % 1000)}});
+  }
+  function siapkanSel(td) {                          // ambil isi file sel ini lebih awal (sekali per isi sel)
+    var id = idSel(td), sig = sigSel(td), c = cacheBk[id];
+    if (!(id > 0) || (c && c.sig === sig) || diminta[id] === sig) return;
+    diminta[id] = sig; kirimSemua(id);
+  }
+  function unduhSekaligus(daftar) {                  // semua unduhan dimulai di dalam klik yang sama, urut seperti di sel
+    daftar.forEach(function (f) {
+      var url = URL.createObjectURL(dariB64(f.b64, f.mime));
+      unduhUrl(url, f.nama);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    });
+    info("Mengunduh " + daftar.length + " file", daftar.map(function (f) { return f.nama; }).join(", "));
+  }
+  function unduhSel(td) {                            // klik sel dokumentasi
+    var id = idSel(td), sig = sigSel(td), c = cacheBk[id];
+    if (c && c.sig === sig) { unduhSekaligus(c.berkas); return; }
+    menunggu[id] = sig;                              // belum siap: siapkan dulu; klik berikutnya mengunduh seketika
+    siapkanSel(td);
+    info("Menyiapkan file", "klik sel sekali lagi bila sudah siap", 2500);
+  }
+  function kirimBerkas(mode, fid, nama, td) {
+    var c = td ? cacheBk[idSel(td)] : null, f = null;
+    if (mode === "unduh" && c && c.sig === sigSel(td)) { c.berkas.forEach(function (x) { if (x.fid === fid) f = x; }); }
+    if (f) { var u = URL.createObjectURL(dariB64(f.b64, f.mime)); unduhUrl(u, f.nama); info("Mengunduh", f.nama); setTimeout(function () { URL.revokeObjectURL(u); }, 60000); return; }
+    if (mode === "unduh" && td) {                    // belum siap: siapkan dulu, klik Unduh berikutnya langsung mengunduh
+      menunggu[idSel(td)] = sigSel(td); siapkanSel(td); info("Menyiapkan file", "klik Unduh sekali lagi bila sudah siap", 2500); return;
+    }
     hitung += 1;
     kirim("streamlit:setComponentValue", {dataType: "json", value: {
       aksi: "berkas", mode: mode, fid: fid, seq: Date.now() * 1000 + (hitung % 1000)}});
     info(mode === "lihat" ? "Membuka" : "Menyiapkan unduhan", nama);
   }
-  function kirimSemua(id) {                          // klik sel dokumentasi: unduh semua file pada sel itu
-    hitung += 1;
-    kirim("streamlit:setComponentValue", {dataType: "json", value: {
-      aksi: "berkas_semua", id: id, seq: Date.now() * 1000 + (hitung % 1000)}});
-    info("Menyiapkan unduhan", "semua file di sel ini");
+  // ---- Print: semua foto/halaman di sel dicetak 9 per lembar A4 portrait, foto muat penuh (fit), hitam putih, kualitas rendah.
+  // Gambar sudah dibuat hitam putih beresolusi rendah oleh server (PDF per halaman); halaman cetak memakai CSS @page A4 portrait.
+  function esc(t) { return String(t || "").replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]; }); }
+  function dokumenCetak(gambar, judul) {
+    var halaman = [];
+    for (var i = 0; i < gambar.length; i += 9) halaman.push(gambar.slice(i, i + 9));
+    var isi = halaman.map(function (kelompok, h) {
+      var sel = kelompok.map(function (g) { return '<div class="sel"><img src="data:image/jpeg;base64,' + g.b64 + '" alt=""></div>'; }).join("");
+      return '<section class="hal"><div class="kop"><span>' + esc(judul) + '</span><span>hal ' + (h + 1) + '/' + halaman.length + ' · ' + gambar.length + ' foto</span></div>'
+           + '<div class="grid">' + sel + '</div></section>';
+    }).join("");
+    return '<!doctype html><html><head><meta charset="utf-8"><title>Cetak dokumentasi</title><style>'
+      + '@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}'
+      + 'html,body{margin:0;padding:0;background:#fff;color:#000;-webkit-print-color-adjust:economy;print-color-adjust:economy}'
+      + '.hal{width:194mm;height:279mm;display:flex;flex-direction:column;overflow:hidden;break-after:page;page-break-after:always}'
+      + '.hal:last-child{break-after:auto;page-break-after:auto}'
+      + '.kop{flex:0 0 6mm;display:flex;justify-content:space-between;font:7.5pt Arial,sans-serif;border-bottom:.2mm solid #000;margin-bottom:2mm}'
+      + '.grid{flex:1 1 auto;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:2mm;min-height:0}'
+      + '.sel{border:.2mm solid #000;display:flex;align-items:center;justify-content:center;overflow:hidden;min-width:0;min-height:0}'
+      + '.sel img{width:100%;height:100%;object-fit:contain;filter:grayscale(1)}'
+      + '</style></head><body>' + isi + '</body></html>';
   }
-  var JEDA_UNDUH = 600;                              // ms antar file; terlalu cepat membuat peramban membatalkan sebagian unduhan
-  function unduhBerurutan(daftar) {
-    var i = 0, total = daftar.length;
-    (function berikut() {
-      if (i >= total) { info("Selesai mengunduh", total + " file"); return; }
-      var f = daftar[i++], url = URL.createObjectURL(dariB64(f.b64, f.mime));
-      unduhUrl(url, f.nama); info("Mengunduh " + i + " dari " + total, f.nama);
-      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-      setTimeout(berikut, JEDA_UNDUH);
-    })();
+  function cetakGambar(m) {
+    var g = m.gambar || [];
+    if (!g.length) { info(m.pesan || "Tidak ada foto yang bisa dicetak", "", 3500); return; }
+    var f = document.createElement("iframe");
+    f.setAttribute("aria-hidden", "true");
+    f.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
+    f.onload = function () {
+      setTimeout(function () { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { info("Cetak gagal", String(e)); } }, 250);
+      setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 120000);
+    };
+    f.srcdoc = dokumenCetak(g, m.judul);
+    document.body.appendChild(f);
+    info("Membuka jendela cetak", g.length + " foto, " + Math.ceil(g.length / 9) + " lembar" + (m.pesan ? " · " + m.pesan : ""), 4000);
+  }
+  function cetakSel(td) {
+    hitung += 1;
+    kirim("streamlit:setComponentValue", {dataType: "json", value: {aksi: "berkas_cetak", id: idSel(td), seq: Date.now() * 1000 + (hitung % 1000)}});
+    info("Menyiapkan cetak", "9 foto per lembar A4, hitam putih", 3000);
   }
   function dariB64(b64, mime) {
     var bin = atob(b64), n = bin.length, u8 = new Uint8Array(n);
@@ -1642,12 +1712,17 @@ __CSS__
     lb.appendChild(bar); lb.appendChild(isi); document.body.appendChild(lb);
   }
   function tangani(m) {
-    if (m.mode === "galat") { info(m.pesan || "File tidak tersedia", ""); return; }
-    if (m.mode === "unduh_semua") {
+    if (m.mode === "cetak") { cetakGambar(m); return; }
+    if (m.mode === "galat") { if (!m.diam) info(m.pesan || "File tidak tersedia", ""); delete diminta[m.id]; delete menunggu[m.id]; return; }
+    if (m.mode === "siap" || m.mode === "unduh_semua") {
       var ada = m.berkas || [];
-      if (!ada.length) { info(m.pesan || "Tidak ada file untuk diunduh", ""); return; }
+      if (m.id) { cacheBk[m.id] = {sig: m.sig || "", berkas: ada}; delete diminta[m.id]; }
+      if (m.id && menunggu[m.id] !== undefined) {    // pengguna sudah mengklik sebelum data siap: klik berikutnya mengunduh seketika
+        delete menunggu[m.id];
+        info("File siap", "klik sel (atau tombol Unduh) sekali lagi untuk mengunduh " + ada.length + " file", 4500);
+      }
       if (m.pesan) info(m.pesan, "");
-      unduhBerurutan(ada); return;
+      return;
     }
     var url = URL.createObjectURL(dariB64(m.b64, m.mime));
     if (m.mode === "unduh") {
@@ -1673,21 +1748,36 @@ __CSS__
     info(baru ? "Ditandai " + baru : "Tanda dihapus", "");
   }
 
+  var wHover = 0;
+  function selBerkas(ev) { var t = ev.target; var td = t && t.closest ? t.closest("td.xs-berkas") : null; return td && td.querySelector(".xs-bk") ? td : null; }
+  akar.addEventListener("mouseover", function (ev) {
+    clearTimeout(wHover);
+    var td = selBerkas(ev);
+    if (td) wHover = setTimeout(function () { siapkanSel(td); }, 60);
+  });
+  akar.addEventListener("touchstart", function (ev) { var td = selBerkas(ev); if (td) siapkanSel(td); }, {passive: true});
+
   akar.addEventListener("click", function (ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
+    var alat = t.closest(".xs-alat-semua, .xs-alat-cetak");
+    if (alat) {                                      // tombol Unduh Semua / Print pada sel file dokumentasi
+      var sel0 = alat.closest("td");
+      if (alat.classList.contains("xs-alat-cetak")) cetakSel(sel0); else unduhSel(sel0);
+      return;
+    }
     var bk = t.closest(".xs-bk");
     if (bk) {                                        // tombol Lihat / Unduh pada sel file dokumentasi
-      var fid = parseInt(bk.getAttribute("data-fid"), 10), nm = bk.getAttribute("data-nama") || "";
-      if (t.closest(".xs-bk-unduh")) kirimBerkas("unduh", fid, nm);
-      else if (t.closest(".xs-bk-lihat")) kirimBerkas("lihat", fid, nm);
-      else { kirimSemua(parseInt(bk.closest("td").getAttribute("data-id"), 10)); }
+      var fid = parseInt(bk.getAttribute("data-fid"), 10), nm = bk.getAttribute("data-nama") || "", sel = bk.closest("td");
+      if (t.closest(".xs-bk-unduh")) kirimBerkas("unduh", fid, nm, sel);
+      else if (t.closest(".xs-bk-lihat")) kirimBerkas("lihat", fid, nm, sel);
+      else { unduhSel(sel); }
       return;
     }
     var td = t.closest("td");
     if (td && td.classList.contains("xs-berkas")) {  // bagian mana pun dari sel dokumentasi (selain tombol Lihat/Unduh satuan)
       if (!td.querySelector(".xs-bk")) { info("Tidak ada file di sel ini", ""); return; }
-      kirimSemua(parseInt(td.getAttribute("data-id"), 10));
+      unduhSel(td);
       return;
     }
     if (!td || td.classList.contains("xs-kosong")) return;

@@ -26,7 +26,14 @@ MASA_SIMPAN_HARI = 7
 MAKS_BYTE_BERKAS = 20 * 1024 * 1024     # PDF/berkas lebih besar dari ini tidak disimpan
 SISI_SIMPAN = 2400                       # foto disimpan dengan sisi terpanjang segini (kualitas cukup untuk dokumentasi)
 SISI_MINI = 96                           # gambar kecil di dalam sel sheet
-BATAS_BYTE_DOKUMENTASI = 200 * 1024      # setiap file dokumentasi (foto atau PDF) disimpan dengan ukuran paling besar 200 KB
+RASIO_KOMPRES = 0.10                     # file dokumentasi dikompres menjadi sekitar 10% dari ukuran aslinya (2 MB -> 200 KB)
+BATAS_MIN_BYTE = 50 * 1024               # ... tetapi tidak dipaksa di bawah 50 KB
+BATAS_MAKS_BYTE = 250 * 1024             # ... dan hasil akhir paling besar 250 KB
+
+
+def target_ukuran(ukuran_asli: int) -> int:
+    """Ukuran akhir yang dituju: 10% dari ukuran asli, dibatasi 50 KB sampai 250 KB."""
+    return int(min(BATAS_MAKS_BYTE, max(BATAS_MIN_BYTE, ukuran_asli * RASIO_KOMPRES)))
 KUALITAS_MAKS = 95                       # kualitas JPEG tertinggi yang dicoba
 KUALITAS_MIN = 40                        # di bawah ini kualitas tidak diturunkan lagi; ukuran gambar yang dikecilkan
 SISI_MIN = 320                           # gambar tidak dikecilkan sampai sisi terpanjangnya di bawah ini (jarang tercapai)
@@ -350,7 +357,7 @@ class Penyimpanan:
 
 
 # ===========================================================================
-# Persiapan berkas sebelum disimpan: ganti nama, kompres sampai paling besar 200 KB
+# Persiapan berkas sebelum disimpan: ganti nama, kompres menjadi sekitar 10% (50 sampai 250 KB)
 # ===========================================================================
 def nama_dokumentasi(nama: str, nomor: str = "") -> str:
     """'label plywood.jpg' + nomor '019285' -> '019285 - label plywood.jpg'. Tanpa nomor, nama tidak diubah
@@ -409,13 +416,23 @@ def kompres_pdf(data: bytes, target: int) -> bytes:
         return data
     from PIL import Image
     terbaik = data
+    mulai = time.time()
+    ada_gambar = True
     # (kualitas JPEG, skala ukuran piksel gambar); None = hanya pemampatan tanpa mengubah gambar
     for kualitas, skala in ((None, 1.0), (70, 1.0), (60, 0.8), (50, 0.65), (45, 0.5), (40, 0.4), (35, 0.3), (30, 0.22)):
+        if kualitas is not None and (not ada_gambar or time.time() - mulai > 20):
+            break                                   # tanpa gambar tak ada yang bisa dikecilkan lagi; waktu juga dibatasi
         try:
             w = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+            jumlah_gambar = 0
             for hal in w.pages:
-                hal.compress_content_streams()
-                if kualitas is not None:
+                if kualitas is None:
+                    hal.compress_content_streams()
+                    try:
+                        jumlah_gambar += len(list(hal.images))
+                    except Exception:   # noqa: BLE001
+                        pass
+                else:
                     for gambar in list(hal.images):
                         try:
                             im = gambar.image.convert("RGB")
@@ -428,6 +445,8 @@ def kompres_pdf(data: bytes, target: int) -> bytes:
             buf = io.BytesIO()
             w.write(buf)
             hasil = buf.getvalue()
+            if kualitas is None:
+                ada_gambar = jumlah_gambar > 0
         except Exception:       # noqa: BLE001  (PDF terenkripsi/rusak: simpan apa adanya)
             break
         if len(hasil) < len(terbaik):
@@ -437,22 +456,98 @@ def kompres_pdf(data: bytes, target: int) -> bytes:
     return terbaik
 
 
+def _hampir_abu(im) -> bool:
+    from PIL import ImageChops
+    d = ImageChops.difference(im, im.convert("L").convert("RGB")).getextrema()
+    return max(x[1] for x in d) < 24
+
+
+def pdf_jadi_gambar(data: bytes, target: int) -> bytes | None:
+    """Cadangan untuk PDF yang tak bisa dikecilkan dengan cara biasa (teks/vektor berat, gambar yang tak bisa diolah): tiap halaman
+    dirender menjadi gambar JPEG lalu dirakit lagi menjadi PDF dengan ukuran halaman yang sama. Resolusi dan kualitas diturunkan
+    bertahap sampai muat. Teks pada PDF hasilnya tidak bisa diseleksi. None bila pustaka render tidak ada atau PDF terlalu panjang."""
+    try:
+        import pypdfium2 as pdfium
+        from pypdf import PdfReader, PdfWriter
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        pdf = pdfium.PdfDocument(data)
+        n = len(pdf)
+    except Exception:           # noqa: BLE001  (terenkripsi atau rusak)
+        return None
+    if n == 0 or n > 80:
+        return None
+    terbaik = None
+    mulai = time.time()
+    tingkat = ((130, 60), (110, 55), (90, 50), (75, 45), (62, 40), (52, 35))
+    tingkat = tingkat if n <= 3 else (tingkat[1:] if n <= 10 else tingkat[2:])      # PDF panjang mulai dari resolusi lebih rendah
+    for dpi, q in tingkat:
+        if terbaik is not None and time.time() - mulai > 25:
+            break
+        w = PdfWriter()
+        try:
+            for i in range(n):
+                im = pdf[i].render(scale=dpi / 72).to_pil().convert("RGB")
+                if _hampir_abu(im):
+                    im = im.convert("L")
+                b = io.BytesIO()
+                im.save(b, "PDF", resolution=dpi, quality=q)
+                w.append(PdfReader(io.BytesIO(b.getvalue())))
+            buf = io.BytesIO()
+            w.write(buf)
+        except Exception:       # noqa: BLE001
+            return terbaik
+        hasil = buf.getvalue()
+        if terbaik is None or len(hasil) < len(terbaik):
+            terbaik = hasil
+        if len(hasil) <= target:
+            break
+    return terbaik
+
+
+def _buka_heif() -> None:
+    """Foto HEIC/HEIF (iPhone) bisa dibuka bila pillow-heif terpasang."""
+    try:
+        import pillow_heif
+        pillow_heif.register_heif_opener()
+    except Exception:           # noqa: BLE001
+        pass
+
+
+_FORMAT_ASLI = {"JPEG": ("image/jpeg", ".jpg"), "PNG": ("image/png", ".png"), "WEBP": ("image/webp", ".webp")}
+
+
 def siapkan_untuk_simpan(nama: str, data: bytes, nomor: str = "") -> tuple[str, str, bytes, str]:
-    """Kembalikan (nama, mime, data, mini_base64).
+    """Seperti siapkan_dengan_catatan tetapi tanpa catatan (kompatibel dengan pemanggil lama)."""
+    return siapkan_dengan_catatan(nama, data, nomor)[:4]
+
+
+def siapkan_dengan_catatan(nama: str, data: bytes, nomor: str = "") -> tuple[str, str, bytes, str, str]:
+    """Kembalikan (nama, mime, data, mini_base64, catatan).
     - Nama diganti menjadi '<nomor> - <nama>' (nomor = nomor pendaftaran dokumen) bila nomor ada.
-    - Foto dikompres ke JPEG berukuran paling besar BATAS_BYTE_DOKUMENTASI (200 KB; sisi terpanjang paling besar
-      SISI_SIMPAN) dan diberi gambar kecil untuk sel sheet. Foto JPEG yang sudah <= 200 KB dan tidak terlalu besar
-      pikselnya disimpan apa adanya (tidak dikompres ulang).
-    - PDF dimampatkan sampai <= 200 KB bila bisa (lihat kompres_pdf). File jenis lain disimpan apa adanya."""
-    target = BATAS_BYTE_DOKUMENTASI
+    - Ukuran akhir dituju sekitar 10% dari ukuran asli, paling besar 250 KB dan tidak dipaksa di bawah 50 KB (target_ukuran).
+    - Foto (JPEG, PNG, WebP, HEIC, GIF, BMP, TIFF) dikompres ke JPEG seperlunya (sisi terpanjang paling besar SISI_SIMPAN) dan diberi
+      gambar kecil untuk sel sheet. Foto JPEG/PNG/WebP yang sudah di bawah targetnya disimpan apa adanya.
+    - PDF dimampatkan; bila masih di atas target, halamannya dijadikan gambar (pdf_jadi_gambar). File jenis lain tidak bisa
+      dikompres dan disimpan apa adanya. catatan berisi hal yang perlu diketahui pengguna (kosong bila tidak ada)."""
+    target = target_ukuran(len(data))
     if data[:5] == b"%PDF-":
-        return nama_dokumentasi(nama, nomor), "application/pdf", kompres_pdf(data, target), ""
+        isi, catatan = kompres_pdf(data, target), ""
+        if len(isi) > target:
+            gambar = pdf_jadi_gambar(data, target)
+            if gambar is not None and len(gambar) < len(isi):
+                isi, catatan = gambar, "PDF dikompres dengan mengubah halaman menjadi gambar (teks pada PDF tidak bisa diseleksi lagi)."
+        return nama_dokumentasi(nama, nomor), "application/pdf", isi, "", catatan
+    _buka_heif()
     try:
         from PIL import Image, ImageOps
         im = Image.open(io.BytesIO(data))
         orientasi = im.getexif().get(274, 1)
-        asli_jpeg = (im.format == "JPEG" and im.mode in ("RGB", "L") and len(data) <= target and max(im.size) <= SISI_SIMPAN
-                     and orientasi in (0, 1))                       # JPEG kecil yang sudah benar dipakai apa adanya
+        format_asli = im.format
+        asli = (format_asli in _FORMAT_ASLI and len(data) <= target and max(im.size) <= SISI_SIMPAN and orientasi in (0, 1)
+                and not getattr(im, "is_animated", False) and (format_asli != "JPEG" or im.mode in ("RGB", "L")))
         im = ImageOps.exif_transpose(im)
         if im.mode in ("RGBA", "LA", "P"):
             im = im.convert("RGBA")
@@ -466,12 +561,58 @@ def siapkan_untuk_simpan(nama: str, data: bytes, nomor: str = "") -> tuple[str, 
         kecil = im.copy()
         kecil.thumbnail((SISI_MINI, SISI_MINI), Image.LANCZOS)
         mini = base64.b64encode(_jpeg(kecil, 70)).decode()
-        nama_jpg = Path(Path(str(nama or "berkas")).name).stem + ".jpg"
-        isi = data if asli_jpeg else kompres_jpeg(besar, target)
-        return nama_dokumentasi(nama_jpg, nomor), "image/jpeg", isi, mini
+        stem = Path(Path(str(nama or "berkas")).name).stem
+        if asli:                                         # sudah kecil: simpan apa adanya, jenis dan ekstensi aslinya
+            mime, ext = _FORMAT_ASLI[format_asli]
+            return nama_dokumentasi(stem + ext, nomor), mime, data, mini, ""
+        return nama_dokumentasi(stem + ".jpg", nomor), "image/jpeg", kompres_jpeg(besar, target), mini, ""
     except Exception:       # noqa: BLE001  (bukan gambar yang dikenal: simpan apa adanya)
         import mimetypes
-        return nama_dokumentasi(nama, nomor), mimetypes.guess_type(str(nama))[0] or "application/octet-stream", data, ""
+        return nama_dokumentasi(nama, nomor), mimetypes.guess_type(str(nama))[0] or "application/octet-stream", data, "", ""
+
+
+UKURAN_CETAK = 700                       # sisi terpanjang (piksel) gambar cetak: cukup untuk 9 foto per lembar A4, hemat tinta dan waktu cetak
+KUALITAS_CETAK = 40
+
+
+def gambar_cetak(data: bytes, nama: str = "", sisa: int = 90) -> list[bytes]:
+    """Ubah satu file dokumentasi menjadi gambar siap cetak: hitam putih (skala abu-abu), resolusi dan kualitas rendah (JPEG).
+    Foto menjadi satu gambar; PDF menjadi satu gambar per halaman (maksimal `sisa` halaman). File jenis lain (doc, xls, zip, ...)
+    tidak bisa dicetak sebagai gambar dan menghasilkan daftar kosong."""
+    from PIL import Image, ImageOps
+
+    def jpeg_abu(im) -> bytes:
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            latar = Image.new("RGB", im.size, "white")
+            latar.paste(im, mask=im.split()[3])
+            im = latar
+        im = im.convert("L")
+        im.thumbnail((UKURAN_CETAK, UKURAN_CETAK), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=KUALITAS_CETAK, optimize=True)
+        return buf.getvalue()
+
+    if sisa <= 0:
+        return []
+    if data[:5] == b"%PDF-":
+        try:
+            import pypdfium2 as pdfium
+            pdf = pdfium.PdfDocument(data)
+            hasil = []
+            for i in range(min(len(pdf), sisa)):
+                lebar, tinggi = pdf[i].get_size()
+                im = pdf[i].render(scale=UKURAN_CETAK / max(lebar, tinggi, 1.0)).to_pil()
+                hasil.append(jpeg_abu(im))
+            return hasil
+        except Exception:       # noqa: BLE001  (pustaka render tidak ada, PDF terenkripsi atau rusak)
+            return []
+    _buka_heif()
+    try:
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+        return [jpeg_abu(im)]
+    except Exception:           # noqa: BLE001  (bukan gambar)
+        return []
 
 
 def simpan_berkas_baris(db: Penyimpanan, baris_id: int, daftar: list[tuple[str, str, bytes]],
@@ -483,10 +624,12 @@ def simpan_berkas_baris(db: Penyimpanan, baris_id: int, daftar: list[tuple[str, 
         if len(data) > MAKS_BYTE_BERKAS:
             peringatan.append(f"{nama} tidak disimpan di dokumentasi karena lebih dari {MAKS_BYTE_BERKAS // (1024 * 1024)} MB.")
             continue
-        n, mime, isi, mini = siapkan_untuk_simpan(nama, data, nomor)
-        if len(isi) > BATAS_BYTE_DOKUMENTASI:
-            peringatan.append(f"{nama} disimpan {len(isi) // 1024} KB karena tidak bisa dikompres sampai {BATAS_BYTE_DOKUMENTASI // 1024} KB "
-                              "(jenis file ini tidak bisa dikecilkan lagi).")
+        n, mime, isi, mini, catatan = siapkan_dengan_catatan(nama, data, nomor)
+        if catatan:
+            peringatan.append(f"{nama}: {catatan}")
+        if len(isi) > BATAS_MAKS_BYTE or len(isi) > max(target_ukuran(len(data)), BATAS_MIN_BYTE) * 1.1:
+            peringatan.append(f"{nama} disimpan {len(isi) // 1024} KB (asli {len(data) // 1024} KB) karena tidak bisa dikompres sampai "
+                              f"{target_ukuran(len(data)) // 1024} KB (jenis file ini tidak bisa dikecilkan lagi).")
         for percobaan in range(2):          # sekali lagi bila gagal (sambungan database sesaat putus)
             try:
                 meta.append(db.simpan_berkas(baris_id, slot, n, mime, isi, mini))

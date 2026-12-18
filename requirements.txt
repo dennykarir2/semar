@@ -10,3 +10,5 @@ pillow>=10.1.0
 psycopg[binary]>=3.2
 pypdf>=4.0
 ortools>=9.10
+pillow-heif>=0.18
+pypdfium2>=4.30
