@@ -1601,11 +1601,12 @@ def tampil_dashboard(lebar: bool = False) -> None:
 TIPE_GAMBAR = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]
 TIPE_LAINNYA = TIPE_GAMBAR + ["gif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "zip"]
 SLOT_INFO = {                # satu entri = satu kolom pada tabel batch
-    PM.SLOT_CAMPUR: dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR,
-                         sub="BC, packing list, invoice, pelengkap, foto label, foto barang (dokumen BC wajib ada)"),
-    "lainnya": dict(judul="File/Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
+    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR, sub="BC 2.5, packing list, invoice, pelengkap (wajib)"),
+    "label": dict(judul="Foto Label", tipe=TIPE_GAMBAR, sub="Label pada roll, kemasan, atau barang"),
+    "barang": dict(judul="Foto Barang", tipe=TIPE_GAMBAR, sub="Barang dan kemasan dari beberapa sisi"),
+    "lainnya": dict(judul="Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
 }
-LEBAR_GRID = [1.15, 4.4, 4.4]               # kolom "Batch" + dua kolom berkas
+LEBAR_GRID = [1.15, 2.2, 2.2, 2.2, 2.2]     # kolom "Batch" + empat kolom berkas
 BATCH_AWAL = 2                              # jumlah baris kosong saat halaman dibuka
 MAKS_BARIS_BATCH = 20
 # Dialog yang memuat ulang halaman saat ditutup (Streamlit lama tidak mendukung argumen ini)
@@ -1626,8 +1627,8 @@ def tampil_hero_periksa(sub: str = "Pemeriksaan") -> None:
     elif sub == "Pembagian Tim":
         label, judul = "Bea Cukai &middot; Pembagian tugas pemeriksaan", "PEMBAGIAN TIM"
         uraian = ("Unggah, foto, atau tempel screenshot daftar dokumen. SEMAR menghitung dokumen per perusahaan "
-                  "(BC25, BC27, BC41, BC261, BC262) lalu membaginya untuk 1 sampai 4 tim.")
-        pil = "<span>Unggah, kamera, atau tempel</span><span>Pilih 1 sampai 4 tim</span><span>Cetak dan kirim ke WhatsApp</span>"
+                  "(BC25, BC27, BC41, BC261, BC262) lalu membaginya untuk dua tim.")
+        pil = "<span>Unggah, kamera, atau tempel</span><span>Pilih Tim 1 / Tim 2</span><span>Cetak dan kirim ke WhatsApp</span>"
     else:
         label, judul = "Bea Cukai &middot; OCR dan SEMAR untuk pemeriksa", "PEMERIKSAAN BARANG"
         uraian = ("Satu baris untuk satu pemeriksaan. Isi beberapa batch sekaligus; SEMAR membaca (OCR) dan menyusun "
@@ -1808,8 +1809,7 @@ def _simpan_foto(uid: int, slot: str) -> None:
     if foto is None:
         return
     daftar = ss.pb_kamera.setdefault((uid, slot), [])
-    jenis = "foto" if slot == PM.SLOT_CAMPUR else slot
-    daftar.append({"nama": f"kamera_{jenis}_{time.strftime('%H%M%S')}_{len(daftar) + 1}.jpg", "data": foto.getvalue()})
+    daftar.append({"nama": f"kamera_{slot}_{time.strftime('%H%M%S')}_{len(daftar) + 1}.jpg", "data": foto.getvalue()})
     ss.pb_kamver += 1                 # kamera dikosongkan agar siap mengambil foto berikutnya
 
 
@@ -1851,9 +1851,9 @@ def _sel_masukan(uid: int, no: int, slot: str) -> int:
             dialog_kamera(uid, no, slot)
         foto = ss.pb_kamera.get((uid, slot), [])
         if foto:
-            kolom = st.columns(4)
+            kolom = st.columns(2)
             for i, f in enumerate(foto):
-                with kolom[i % 4]:
+                with kolom[i % 2]:
                     st.image(f["data"], width="stretch")
                     st.button("Hapus", key=f"pb_hapusfoto_{uid}_{slot}_{i}_{len(foto)}", on_click=_hapus_foto,
                               args=(uid, slot, i), width="stretch")
@@ -1882,8 +1882,11 @@ def _baris_batch(uid: int, no: int) -> dict:
         for kol, slot in zip(kolom[1:], SLOT_INFO):
             with kol:
                 jumlah[slot] = _sel_masukan(uid, no, slot)
-        if jumlah[PM.SLOT_CAMPUR]:
+        if jumlah["dokumen"]:
+            kurang = [n for s, n in (("label", "label"), ("barang", "barang")) if not jumlah[s]]
             teks = '<div class="pb-batch-status siap">Siap diproses</div>'
+            if kurang:
+                teks += f'<div class="pb-batch-status">tanpa foto {" dan ".join(kurang)}</div>'
         elif any(jumlah.values()):
             teks = '<div class="pb-batch-status">Belum ada dokumen BC</div>'
         else:
@@ -2013,8 +2016,7 @@ def _proses_periksa(siap: list[dict], umum: PM.Pengaturan) -> None:
                 ss.pb_galat[siap[i]["uid"]] = galat
                 gagal += 1
             else:
-                # jenis berkas sudah dipilah SEMAR; urutkan agar file dokumentasi tetap: dokumen, label, barang, lainnya
-                _simpan_hasil(hasil, sorted(berkas, key=lambda f: PM.URUT_SLOT.index(f.slot)))
+                _simpan_hasil(hasil, berkas)
                 _buang_batch(siap[i]["uid"])              # langsung dibuang agar tidak terproses dua kali
                 berhasil.append(nama)
             maju.progress((i + 1) / len(daftar), text=f"{i + 1} dari {len(daftar)} batch selesai")
@@ -2391,8 +2393,8 @@ def tampil_pemeriksaan() -> None:
     if gagal:
         st.error(f"{gagal} batch gagal diproses. Penyebabnya tertulis pada barisnya di tabel.")
     umum = _pengaturan_periksa()
-    siap = [b for b, jumlah in isi if jumlah[PM.SLOT_CAMPUR]]
-    tanpa_dok = [str(b["no"]) for b, jumlah in isi if not jumlah[PM.SLOT_CAMPUR] and any(jumlah.values())]
+    siap = [b for b, jumlah in isi if jumlah["dokumen"]]
+    tanpa_dok = [str(b["no"]) for b, jumlah in isi if not jumlah["dokumen"] and any(jumlah.values())]
     if tanpa_dok:
         st.warning(f"Batch {', '.join(tanpa_dok)} belum punya dokumen BC, jadi tidak ikut diproses.")
     if st.button(f"Proses {len(siap)} batch (OCR dan SEMAR)" if siap else "Proses OCR dan SEMAR", key="pb_proses",

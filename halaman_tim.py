@@ -2,7 +2,7 @@
 Tampilan sub halaman "Pembagian Tim" (di dalam Pemeriksaan Barang).
 
   Masukan : unggah foto/PDF/Excel/CSV, kamera, atau tempel screenshot (Ctrl+V)
-  Sheet 1 : perusahaan x BC25, BC27, BC41, BC261, BC262 + kolom Tim (dropdown Tim 1 sampai Tim 4; bawaan 2 tim), bisa disunting
+  Sheet 1 : perusahaan x BC25, BC27, BC41, BC261, BC262 + kolom Tim (dropdown Tim 1 / Tim 2), bisa disunting
   Sheet 2 : hasil pembagian per tim, berubah langsung saat kolom Tim dipilih; ada Cetak dan kirim foto ke WhatsApp
 
 Kriteria pembagian: (1) jumlah dokumen sesuai proporsi jumlah anggota tiap tim, (2) perusahaan yang berdekatan di Kawasan
@@ -45,7 +45,7 @@ def _init() -> None:
     ss.setdefault("pt_tersimpan", None)   # suntingan terakhir pengguna (agar tidak hilang saat pindah sub halaman)
     ss.setdefault("pt_info", [])
     ss.setdefault("pt_pesan", "")
-    ss.setdefault("pt_pref", {"jml": 2, "a1": 2, "a2": 2, "a3": 2, "a4": 2, "prio": PRIORITAS_BAWAAN})     # jumlah tim, anggota, dan prioritas (bertahan antar sub halaman)
+    ss.setdefault("pt_pref", {"a1": 2, "a2": 2, "prio": PRIORITAS_BAWAAN})     # jumlah anggota dan prioritas (bertahan antar sub halaman)
     ss.setdefault("pt_lokver", 0)
     ss.setdefault("pt_peta", None)
 
@@ -204,15 +204,11 @@ def _peta(gudang: _Gudang):
     return ss.pt_peta
 
 
-def _jumlah_tim() -> int:
-    return int(st.session_state.get("pt_jml", st.session_state["pt_pref"]["jml"]))
-
-
-def _pengaturan() -> tuple[tuple[int, ...], float]:
-    """(jumlah anggota tiap tim; banyaknya isian = jumlah tim, toleransi selisih)."""
+def _pengaturan() -> tuple[tuple[int, int], float]:
     pref = st.session_state["pt_pref"]
-    anggota = tuple(int(st.session_state.get(f"pt_a{i}", pref[f"a{i}"])) for i in range(1, _jumlah_tim() + 1))
-    return anggota, PRIORITAS.get(st.session_state.get("pt_prio", pref["prio"]), PRIORITAS[PRIORITAS_BAWAAN])
+    a1 = int(st.session_state.get("pt_a1", pref["a1"]))
+    a2 = int(st.session_state.get("pt_a2", pref["a2"]))
+    return (a1, a2), PRIORITAS.get(st.session_state.get("pt_prio", pref["prio"]), PRIORITAS[PRIORITAS_BAWAAN])
 
 
 def _proses(agen, berkas: list[PM.Berkas], db) -> None:
@@ -381,9 +377,9 @@ def _panel_lokasi(gudang: _Gudang, nama: list[str], kunci_google: str) -> None:
 # ===========================================================================
 # Sheet 1 (pilih tim) dan sheet 2 (hasil), saling terhubung
 # ===========================================================================
-def _untuk_editor(df: pd.DataFrame, tim: tuple[str, ...]) -> pd.DataFrame:
+def _untuk_editor(df: pd.DataFrame) -> pd.DataFrame:
     d = df[[PT.NAMA, *PT.JENIS, "Tim"]].copy()
-    d["Tim"] = d["Tim"].where(d["Tim"].isin(tim), None)          # sel kosong, bukan teks kosong
+    d["Tim"] = d["Tim"].where(d["Tim"].isin(PT.TIM), None)          # sel kosong, bukan teks kosong
     return d
 
 
@@ -395,20 +391,6 @@ def _bagi_ulang() -> None:
     anggota, toleransi = _pengaturan()
     ss.pt_df, ss.pt_tersimpan = PT.bagi_otomatis(d, anggota, toleransi, ss.get("pt_peta")), None
     ss.pt_ver += 1
-
-
-def _ganti_jumlah_tim() -> None:
-    """Jumlah tim diubah: sheet yang sudah ada langsung dibagi ulang."""
-    if st.session_state.pt_df is not None:
-        _bagi_ulang()
-
-
-def _pilih_jumlah_tim() -> None:
-    pref = st.session_state.pt_pref
-    pref["jml"] = st.radio("Jumlah tim", list(range(1, PT.MAKS_TIM + 1)), index=pref["jml"] - 1, horizontal=True, key="pt_jml",
-                           format_func=lambda x: f"{x} Tim", on_change=_ganti_jumlah_tim,
-                           help="Bila sheet sudah ada, mengubah jumlah tim langsung membagi ulang otomatis "
-                                "(pilihan tim yang sudah Anda ubah diganti).")
 
 
 @st.fragment
@@ -423,17 +405,16 @@ def _lembar(db, kunci_google: str) -> None:
 
     # --- pengaturan pembagian
     pref = ss.pt_pref
-    tim = PT.nama_tim(_jumlah_tim())
-    *ca, c3, c4 = st.columns([1] * len(tim) + [3, 2], vertical_alignment="bottom")
-    isian = [kol.number_input(f"Anggota {t}", min_value=1, max_value=20, value=int(pref[f"a{i}"]), step=1, key=f"pt_a{i}")
-             for i, (kol, t) in enumerate(zip(ca, tim), 1)]
+    c1, c2, c3, c4 = st.columns([1, 1, 3, 2], vertical_alignment="bottom")
+    a1 = c1.number_input("Anggota Tim 1", min_value=1, max_value=20, value=int(pref["a1"]), step=1, key="pt_a1")
+    a2 = c2.number_input("Anggota Tim 2", min_value=1, max_value=20, value=int(pref["a2"]), step=1, key="pt_a2")
     prio = c3.select_slider("Prioritas pembagian", options=list(PRIORITAS), value=pref["prio"] if pref["prio"] in PRIORITAS else PRIORITAS_BAWAAN,
                             key="pt_prio", help="Jumlah dokumen dibagi sesuai proporsi anggota. Bila selisih kecil masih diterima, pembagian "
                                                 "memilih perusahaan yang saling berdekatan. Makin ke kanan makin utamakan kedekatan.")
     c4.button("Bagi otomatis ulang", key="pt_ulang", icon=":material/balance:", width="stretch", on_click=_bagi_ulang,
               help="Mengganti semua pilihan tim dengan pembagian otomatis (jumlah sesuai anggota, lalu kedekatan lokasi).")
-    anggota = tuple(int(v) for v in isian)
-    pref.update({f"a{i}": v for i, v in enumerate(anggota, 1)}, prio=prio)
+    pref.update(a1=int(a1), a2=int(a2), prio=prio)
+    anggota = (int(a1), int(a2))
 
     nama_semua = [str(x) for x in ss.pt_df[PT.NAMA]]
     ket = _ringkas_jarak(peta, nama_semua)
@@ -445,15 +426,14 @@ def _lembar(db, kunci_google: str) -> None:
     kiri, kanan = st.columns([11, 9], gap="medium")
     with kiri:
         st.markdown("**Sheet 1 · Data dan pilihan tim**")
-        pilihan = "Tim 1 atau Tim 2" if len(tim) == 2 else "Tim 1" if len(tim) == 1 else f"Tim 1 sampai {tim[-1]}"
-        st.caption(f"Pilih {pilihan} pada kolom Tim. Angka dan nama bisa dikoreksi; baris bisa ditambah atau dihapus.")
+        st.caption("Pilih Tim 1 atau Tim 2 pada kolom Tim. Angka dan nama bisa dikoreksi; baris bisa ditambah atau dihapus.")
         edit = st.data_editor(
-            _untuk_editor(ss.pt_df, tim), key=kunci, num_rows="dynamic", hide_index=True, width="stretch",
+            _untuk_editor(ss.pt_df), key=kunci, num_rows="dynamic", hide_index=True, width="stretch",
             height=min(700, 80 + 35 * (len(ss.pt_df) + 1)),
             column_config={
                 PT.NAMA: st.column_config.TextColumn(PT.NAMA, required=True, width=210),
                 **{j: st.column_config.NumberColumn(j, min_value=0, step=1, format="%d", width=64) for j in PT.JENIS},
-                "Tim": st.column_config.SelectboxColumn("Tim", options=list(tim), required=False, width=88),
+                "Tim": st.column_config.SelectboxColumn("Tim", options=list(PT.TIM), required=False, width=88),
             })
         ss.pt_tersimpan = PT.bersihkan(edit)[[PT.NAMA, *PT.JENIS, "Tim"]]
     h = PT.hitung(edit, anggota, peta)
@@ -463,7 +443,7 @@ def _lembar(db, kunci_google: str) -> None:
         st.markdown("**Sheet 2 · Hasil pembagian tim**")
         st.caption("Berubah otomatis saat kolom Tim atau jumlah anggota diubah. Cetak mencetak sheet ini saja.")
         n = h.ringkas["Total"]["perusahaan"]
-        _iframe(PT.html_hasil(h, tanggal, png, PT.teks_ringkas(h, tanggal)), max(560, min(1150, 380 + 31 * (n + 4) + 110 * max(0, len(tim) - 2))))
+        _iframe(PT.html_hasil(h, tanggal, png, PT.teks_ringkas(h, tanggal)), max(560, min(1150, 380 + 31 * (n + 4))))
         if png:
             st.download_button("Unduh foto hasil (PNG)", png, file_name="pembagian-tim.png", mime="image/png", key="pt_unduh",
                                icon=":material/download:", width="stretch",
@@ -476,7 +456,6 @@ def _lembar(db, kunci_google: str) -> None:
 def tampil(agen, db=None, kunci_google: str = "") -> None:
     _init()
     ss = st.session_state
-    _pilih_jumlah_tim()
     berkas = _masukan()
     ada = ss.pt_df is not None
     if st.button(f"Buat sheet pembagian tim ({len(berkas)} berkas)" if berkas else "Buat sheet pembagian tim",
@@ -488,7 +467,7 @@ def tampil(agen, db=None, kunci_google: str = "") -> None:
         st.button("Kosongkan masukan", key="pt_kosong", icon=":material/delete_sweep:", on_click=_kosongkan_masukan)
     if not ada:
         st.caption("Isi masukan lalu tekan tombol di atas. SEMAR membaca daftar dokumen, menghitung dokumen per perusahaan, "
-                   f"dan membaginya ke {_jumlah_tim()} tim: jumlah dokumen sesuai proporsi anggota, lalu perusahaan yang berdekatan dalam satu tim. "
+                   "dan membagi dua tim: jumlah dokumen sesuai proporsi anggota, lalu perusahaan yang berdekatan dalam satu tim. "
                    "Pembagian itu bisa Anda ubah.")
         return
     if ss.pt_pesan:

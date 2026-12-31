@@ -84,19 +84,14 @@ Akun lama otomatis menjadi Pegawai BC; nomor WhatsApp-nya bisa diisi lewat tombo
 - **Admin lupa kata sandi:** buka Neon, SQL Editor, jalankan `DELETE FROM semar_pengguna WHERE nip = 'NIP-admin';`, lalu daftar ulang dengan NIP itu (otomatis admin lagi).
 - Di komputer sendiri, orang yang mendaftar pertama menjadi admin. Untuk melewati login saat pengembangan lokal, atur `SEMAR_TANPA_LOGIN=1` pada file `.env` (diabaikan di server).
 
-## Unggah berkas pemeriksaan
-Tiap batch punya dua kolom:
-- **File/Foto Dokumen BC**: BC, packing list, invoice, pelengkap, foto label, dan foto barang, boleh dicampur. SEMAR memilah sendiri mana dokumen, foto label, dan foto barang (PDF selalu dianggap dokumen). Hasil pilahannya terlihat pada label file di kolom **file dokumentasi** dan di tab **Teks OCR**.
-- **File/Foto Lainnya**: hanya disimpan, tidak dibaca SEMAR.
-
 ## Pembagian Tim (sub halaman Pemeriksaan Barang)
 Di halaman Pemeriksaan Barang ada dua sub halaman: **Pemeriksaan** (seperti biasa) dan **Pembagian Tim**.
 - Masukan: unggah foto/PDF, buka kamera, tempel screenshot (Ctrl+V), atau unggah Excel/CSV yang memuat kolom Jenis Dok dan Nama PU.
 - Foto/PDF dibaca OCR dan SEMAR (DeepSeek, sama seperti Pemeriksaan); jumlah dokumen per perusahaan dihitung oleh program, bukan oleh AI. Excel/CSV dibaca langsung tanpa AI.
-- Sheet 1: perusahaan x BC25, BC27, BC41, BC261, BC262, dan kolom Tim. Pilih **Jumlah tim** 1 sampai 4 (bawaan 2); mengubah jumlah tim membagi ulang otomatis. Pembagian awal dibuat seimbang; bisa diubah.
+- Sheet 1: perusahaan x BC25, BC27, BC41, BC261, BC262, dan kolom Tim (dropdown Tim 1 / Tim 2). Pembagian awal dibuat seimbang; bisa diubah.
 - Sheet 2: hasil pembagian per tim, berubah seketika saat Tim dipilih. Tombol **Cetak**, **Kirim foto ke WhatsApp**, dan **Unduh foto**.
 - Berkas baru yang harus ikut diunggah ke GitHub: `halaman_tim.py`, `pembagian_tim.py`, dan `jarak_tim.py`. Folder `_komponen_tempel/` dibuat otomatis seperti `_komponen_sheet/`.
-- **Kriteria pembagian:** (1) jumlah dokumen dibagi sesuai proporsi jumlah anggota tiap tim (isi jumlah anggota tiap tim); (2) di antara pembagian yang jumlahnya seimbang, dipilih yang perusahaannya paling berdekatan di Kawasan Industri Kendal. Pengaturan **Prioritas pembagian** menentukan seberapa besar selisih jumlah yang masih diterima demi kedekatan.
+- **Kriteria pembagian:** (1) jumlah dokumen dibagi sesuai proporsi jumlah anggota tiap tim (isi Anggota Tim 1 dan Tim 2); (2) di antara pembagian yang jumlahnya seimbang, dipilih yang perusahaannya paling berdekatan di Kawasan Industri Kendal. Pengaturan **Prioritas pembagian** menentukan seberapa besar selisih jumlah yang masih diterima demi kedekatan.
 - **Lokasi dan jarak:** isi lokasi tiap perusahaan (koordinat atau tautan Google Maps) di kotak "Lokasi dan jarak perusahaan". Lokasi dan jarak rute disimpan di database untuk semua pengguna dan tidak ikut terhapus setelah 7 hari. Tanpa kunci Google Maps, jarak dihitung dari koordinat sebagai perkiraan (garis lurus x 1,3). Dengan `GOOGLE_MAPS_API_KEY` pada Secrets (aktifkan Places API (New) dan Routes API), tombol "Cari lokasi di Google Maps" dan "Ambil jarak rute Google Maps" tersedia; Google menagih per permintaan, jarak yang sudah diambil tidak dihitung ulang.
 - Data Pembagian Tim hanya ada selama sesi (tidak masuk database) dan hilang bila halaman dimuat ulang.
 - Kirim ke WhatsApp: di HP membuka lembar bagikan; di komputer foto disalin ke clipboard lalu ditempel (Ctrl+V) di chat WhatsApp Web, atau diunduh bila peramban tidak mengizinkan.
