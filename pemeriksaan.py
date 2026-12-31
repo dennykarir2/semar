@@ -1778,7 +1778,9 @@ __CSS__
     var alat = t.closest(".xs-alat-semua, .xs-alat-cetak");
     if (alat) {                                      // tombol Unduh Semua / Print pada sel file dokumentasi
       var sel0 = alat.closest("td");
-      if (alat.classList.contains("xs-alat-cetak")) cetakSel(sel0); else unduhSel(sel0);
+      hitung += 1;
+      kirim("streamlit:setComponentValue", {dataType: "json", value: {aksi: "berkas_panel", id: idSel(sel0), seq: Date.now() * 1000 + (hitung % 1000)}});
+      info("Menyiapkan ZIP dan PDF", "tombol unduhnya muncul di atas sheet", 4000);
       return;
     }
     var bk = t.closest(".xs-bk");

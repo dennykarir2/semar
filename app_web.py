@@ -2033,10 +2033,81 @@ def _komponen_sheet():
         return None
 
 
+def _paket_berkas(daftar: list[dict]) -> dict:
+    """Semua file satu baris -> ZIP, dan PDF siap cetak (A4 portrait, 9 foto per lembar, hitam putih)."""
+    import io, zipfile
+    from PIL import Image, ImageOps
+    db = _database()
+    arsip, gambar, nama_ada, n = io.BytesIO(), [], set(), 0
+    with zipfile.ZipFile(arsip, "w", zipfile.ZIP_DEFLATED) as z:
+        for meta in daftar:
+            f = db.ambil_berkas(meta["id"]) if db is not None else None
+            if f is None:
+                continue
+            nama = f["nama"] if f["nama"] not in nama_ada else f"{meta['id']}_{f['nama']}"
+            nama_ada.add(nama)
+            z.writestr(nama, f["data"])
+            n += 1
+            if len(gambar) < MAKS_GAMBAR_CETAK:
+                gambar += PS.gambar_cetak(f["data"], f["nama"], MAKS_GAMBAR_CETAK - len(gambar))
+    lembar = []
+    for i in range(0, len(gambar), 9):
+        hal = Image.new("L", (1240, 1754), 255)                       # A4 pada 150 dpi
+        for j, data in enumerate(gambar[i:i + 9]):
+            im = ImageOps.contain(Image.open(io.BytesIO(data)).convert("L"), (380, 544))
+            x, y = 40 + (j % 3) * 390, 46 + (j // 3) * 558
+            hal.paste(im, (x + (380 - im.width) // 2, y + (544 - im.height) // 2))
+        lembar.append(hal)
+    pdf = io.BytesIO()
+    if lembar:
+        lembar[0].save(pdf, "PDF", resolution=150, save_all=True, append_images=lembar[1:])
+    return {"zip": arsip.getvalue() if n else b"", "pdf": pdf.getvalue(), "n": n, "lembar": len(lembar)}
+
+
+def _panel_berkas(kunci: str) -> None:
+    """Unduh Semua dan Print memakai tombol unduh bawaan Streamlit (tidak bergantung pada skrip di dalam sheet)."""
+    ss = st.session_state
+    baris = {b["id"]: b for b in ss.pb_baris if b.get("berkas")}
+    if not baris:
+        return
+    minta = ss.pop(f"pb_panel_{kunci}", None)             # datang dari tombol pada sel sheet
+    if minta in baris:
+        ss[f"pb_pilih_{kunci}"] = minta
+    if ss.get(f"pb_pilih_{kunci}") not in baris:
+        ss[f"pb_pilih_{kunci}"] = list(baris)[-1]
+    a, b, c = st.columns([1.4, 1.2, 1.2], vertical_alignment="bottom")
+    pilih = a.selectbox("File dokumentasi baris", list(baris), key=f"pb_pilih_{kunci}",
+                        format_func=lambda i: " · ".join(x for x in (PM.nilai_tampil(baris[i], "no_dok"),
+                                                                     PM.nilai_tampil(baris[i], "perusahaan")) if x) or f"Baris {i}")
+    tanda = (pilih, tuple(m["id"] for m in baris[pilih]["berkas"]))
+    paket = ss.get(f"pb_paket_{kunci}")
+    if paket and paket["tanda"] != tanda:
+        paket = None
+    if minta in baris or (paket is None and b.button("Siapkan ZIP dan PDF", key=f"pb_siapkan_{kunci}", width="stretch")):
+        try:
+            with st.spinner("Menyiapkan file..."):
+                paket = ss[f"pb_paket_{kunci}"] = {"tanda": tanda, **_paket_berkas(baris[pilih]["berkas"])}
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Gagal menyiapkan file: {type(e).__name__}: {e}")
+            return
+    if not paket:
+        return
+    if not paket["n"]:
+        st.warning("File sudah kedaluwarsa atau tidak ditemukan di database.")
+        return
+    b.download_button(f"Unduh ZIP ({paket['n']})", paket["zip"], file_name=f"dokumentasi_{pilih}.zip",
+                      mime="application/zip", key=f"pb_zip_{kunci}", icon=":material/folder_zip:", width="stretch")
+    c.download_button(f"PDF Print ({paket['lembar']})", paket["pdf"], file_name=f"cetak_{pilih}.pdf",
+                      mime="application/pdf", key=f"pb_pdf_{kunci}", icon=":material/print:", width="stretch",
+                      disabled=not paket["lembar"])
+
+
 def _sheet_interaktif(kunci: str, mode: str, in_dialog: bool = False) -> None:
     """Tampilkan sheet. mode 'penuh' = 90% tinggi layar aplikasi; 'inline' = 460 px. Klik centang diteruskan ke Python."""
     ss = st.session_state
     komponen = _komponen_sheet()
+    with st.container():
+        _panel_berkas(kunci)
     if komponen is None:
         st.markdown(PM.html_sheet(ss.pb_baris, "460px"), unsafe_allow_html=True)
         return
@@ -2046,7 +2117,10 @@ def _sheet_interaktif(kunci: str, mode: str, in_dialog: bool = False) -> None:
     kunci_seq = f"pb_seq_{kunci}"
     if isinstance(aksi, dict) and aksi.get("seq", 0) > ss.get(kunci_seq, 0):
         ss[kunci_seq] = aksi["seq"]                       # tiap klik hanya diterapkan sekali
-        if aksi.get("aksi") == "berkas":
+        if aksi.get("aksi") == "berkas_panel":
+            ss[f"pb_panel_{kunci}"] = aksi.get("id")
+            st.rerun(scope="fragment" if in_dialog else "app")
+        elif aksi.get("aksi") == "berkas":
             ditemukan = PM.aksi_berkas(ss.pb_baris, aksi)
             if ditemukan:
                 ss[f"pb_muat_{kunci}"] = _muat_berkas(ditemukan[0], ditemukan[1], aksi["seq"])
