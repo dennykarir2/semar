@@ -316,6 +316,40 @@ def _heuristik(jumlah: list[int], D: np.ndarray | None, target1: float, band: fl
     return [int(v) for v in terbaik]
 
 
+def bagi_banyak(jumlah: list[int], D, anggota, toleransi: float = 0.05) -> list[int]:
+    """Bagi ke k tim (indeks 0..k-1): seimbang sesuai anggota dulu, lalu jarak dalam tim sekecil mungkin."""
+    n, k = len(jumlah), len(anggota)
+    if k == 1 or n == 0:
+        return [0] * n
+    j = np.array(jumlah, dtype=float)
+    target = j.sum() * np.array(anggota, dtype=float) / sum(anggota)
+    band = max(0.0, toleransi) * j.sum()
+    M = None if D is None else np.nan_to_num(np.asarray(D, dtype=float))
+
+    def nilai(x):
+        beda = np.abs(np.bincount(x, weights=j, minlength=k) - target)
+        jarak = 0.0 if M is None else float((M * (x[:, None] == x[None, :])).sum())
+        return (float(np.maximum(beda - band, 0).sum()), jarak, float((beda ** 2).sum()))
+
+    x, isi = np.zeros(n, dtype=int), np.zeros(k)
+    for i in np.argsort(-j, kind="stable"):
+        x[i] = int(np.argmax(target - isi))
+        isi[x[i]] += j[i]
+    terbaik = nilai(x)
+    ubah = True
+    while ubah:
+        ubah = False
+        calon = [((i,), (t,)) for i in range(n) for t in range(k)]
+        calon += [((a, b), None) for a in range(n) for b in range(a + 1, n)]
+        for idx, t in calon:
+            y = x.copy()
+            y[list(idx)] = t if t is not None else x[list(idx[::-1])]
+            v = nilai(y)
+            if v < terbaik:
+                x, terbaik, ubah = y, v, True
+    return [int(v) for v in x]
+
+
 def bagi_tim(jumlah: list[int], D: np.ndarray | None, anggota1: int = 2, anggota2: int = 2, toleransi: float = 0.05) -> list[int]:
     """Bagi perusahaan ke dua tim. jumlah[i] = jumlah dokumen perusahaan i; D = matriks jarak km (None = abaikan jarak).
     Mengembalikan daftar 0/1 per perusahaan: 1 = Tim 1, 0 = Tim 2.

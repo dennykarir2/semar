@@ -1601,12 +1601,11 @@ def tampil_dashboard(lebar: bool = False) -> None:
 TIPE_GAMBAR = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]
 TIPE_LAINNYA = TIPE_GAMBAR + ["gif", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "zip"]
 SLOT_INFO = {                # satu entri = satu kolom pada tabel batch
-    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR, sub="BC 2.5, packing list, invoice, pelengkap (wajib)"),
-    "label": dict(judul="Foto Label", tipe=TIPE_GAMBAR, sub="Label pada roll, kemasan, atau barang"),
-    "barang": dict(judul="Foto Barang", tipe=TIPE_GAMBAR, sub="Barang dan kemasan dari beberapa sisi"),
-    "lainnya": dict(judul="Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
+    "dokumen": dict(judul="File/Foto Dokumen BC", tipe=["pdf"] + TIPE_GAMBAR,
+                    sub="BC, packing list, invoice, pelengkap, foto label, foto barang (dokumen BC wajib)"),
+    "lainnya": dict(judul="File/Foto Lainnya", tipe=TIPE_LAINNYA, sub="Hanya disimpan, tidak dibaca SEMAR"),
 }
-LEBAR_GRID = [1.15, 2.2, 2.2, 2.2, 2.2]     # kolom "Batch" + empat kolom berkas
+LEBAR_GRID = [1.15, 4.4, 4.4]               # kolom "Batch" + dua kolom berkas
 BATCH_AWAL = 2                              # jumlah baris kosong saat halaman dibuka
 MAKS_BARIS_BATCH = 20
 # Dialog yang memuat ulang halaman saat ditutup (Streamlit lama tidak mendukung argumen ini)
@@ -1628,7 +1627,7 @@ def tampil_hero_periksa(sub: str = "Pemeriksaan") -> None:
         label, judul = "Bea Cukai &middot; Pembagian tugas pemeriksaan", "PEMBAGIAN TIM"
         uraian = ("Unggah, foto, atau tempel screenshot daftar dokumen. SEMAR menghitung dokumen per perusahaan "
                   "(BC25, BC27, BC41, BC261, BC262) lalu membaginya untuk dua tim.")
-        pil = "<span>Unggah, kamera, atau tempel</span><span>Pilih Tim 1 / Tim 2</span><span>Cetak dan kirim ke WhatsApp</span>"
+        pil = "<span>Unggah, kamera, atau tempel</span><span>Pilih 1 sampai 4 tim</span><span>Cetak dan kirim ke WhatsApp</span>"
     else:
         label, judul = "Bea Cukai &middot; OCR dan SEMAR untuk pemeriksa", "PEMERIKSAAN BARANG"
         uraian = ("Satu baris untuk satu pemeriksaan. Isi beberapa batch sekaligus; SEMAR membaca (OCR) dan menyusun "
@@ -1883,10 +1882,7 @@ def _baris_batch(uid: int, no: int) -> dict:
             with kol:
                 jumlah[slot] = _sel_masukan(uid, no, slot)
         if jumlah["dokumen"]:
-            kurang = [n for s, n in (("label", "label"), ("barang", "barang")) if not jumlah[s]]
             teks = '<div class="pb-batch-status siap">Siap diproses</div>'
-            if kurang:
-                teks += f'<div class="pb-batch-status">tanpa foto {" dan ".join(kurang)}</div>'
         elif any(jumlah.values()):
             teks = '<div class="pb-batch-status">Belum ada dokumen BC</div>'
         else:

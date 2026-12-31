@@ -28,9 +28,9 @@ import jarak_tim as JT
 import pemeriksaan as PM
 
 JENIS = ("BC25", "BC27", "BC41", "BC261", "BC262")
-TIM = ("Tim 1", "Tim 2")
+TIM = ("Tim 1", "Tim 2", "Tim 3", "Tim 4")
 NAMA = "Nama Perusahaan"
-JUDUL = "PEMBAGIAN TUGAS PEMERIKSAAN – 2 TIM PETUGAS"
+JUDUL = "PEMBAGIAN TUGAS PEMERIKSAAN – {n} TIM PETUGAS"
 SLOT = "daftar"                          # slot berkas untuk OCR (tanpa dipotong tiga seperti dokumen BC)
 TIPE_TABEL = ("xlsx", "xlsm", "csv")      # dibaca langsung, tanpa OCR dan AI
 TIPE_GAMBAR = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"]
@@ -267,8 +267,11 @@ def bagi_otomatis(df: pd.DataFrame, anggota: tuple[int, int] = (2, 2), toleransi
     nama = [str(x) for x in df[NAMA]]
     jumlah = [int(v) for v in df[list(JENIS)].fillna(0).sum(axis=1)]
     D = peta.matriks(nama)[0] if peta is not None and len(nama) > 1 else None
-    x = JT.bagi_tim(jumlah, D, anggota[0], anggota[1], toleransi)
-    df["Tim"] = [TIM[0] if v == 1 else TIM[1] for v in x]
+    if len(anggota) == 2:
+        x = [0 if v == 1 else 1 for v in JT.bagi_tim(jumlah, D, anggota[0], anggota[1], toleransi)]
+    else:
+        x = JT.bagi_banyak(jumlah, D, anggota, toleransi)
+    df["Tim"] = [TIM[v] for v in x]
     return df
 
 
@@ -308,22 +311,25 @@ def _n1(x: float) -> str:
 
 def hitung(df: pd.DataFrame, anggota: tuple[int, int] = (2, 2), peta=None) -> Hasil:
     d = bersihkan(df)
-    bagian = {t: d[d["Tim"] == t].reset_index(drop=True) for t in TIM}
+    a = tuple(max(1, int(v)) for v in anggota)
+    aktif = TIM[:len(a)]
+    d.loc[~d["Tim"].isin(aktif), "Tim"] = ""
+    bagian = {t: d[d["Tim"] == t].reset_index(drop=True) for t in aktif}
     belum = d[d["Tim"] == ""].reset_index(drop=True)
 
     def jumlah(x: pd.DataFrame) -> dict:
         return {"perusahaan": int(len(x)), "Total": int(x["Total"].sum()), **{j: int(x[j].sum()) for j in JENIS}}
 
-    ringkas = {**{t: jumlah(bagian[t]) for t in TIM}, "Belum dipilih": jumlah(belum), "Total": jumlah(d)}
-    a = (max(1, int(anggota[0])), max(1, int(anggota[1])))
-    for t, n in zip(TIM, a):
+    ringkas = {**{t: jumlah(bagian[t]) for t in aktif}, "Belum dipilih": jumlah(belum), "Total": jumlah(d)}
+    for t, n in zip(aktif, a):
         ringkas[t]["anggota"] = n
         ringkas[t]["per_anggota"] = ringkas[t]["Total"] / n
     ringkas["Total"]["anggota"] = sum(a)
     ringkas["Total"]["per_anggota"] = ringkas["Total"]["Total"] / sum(a)
-    rata = {t: (peta.rata_dalam_tim([str(x) for x in bagian[t][NAMA]]) if peta is not None else None) for t in TIM}
-    return Hasil(bagian, belum, ringkas, ringkas["Tim 1"]["Total"] - ringkas["Tim 2"]["Total"], a,
-                 ringkas["Tim 1"]["per_anggota"] - ringkas["Tim 2"]["per_anggota"], rata)
+    rata = {t: (peta.rata_dalam_tim([str(x) for x in bagian[t][NAMA]]) if peta is not None else None) for t in aktif}
+    per = [ringkas[t]["per_anggota"] for t in aktif]
+    total = [ringkas[t]["Total"] for t in aktif]
+    return Hasil(bagian, belum, ringkas, max(total) - min(total), a, max(per) - min(per), rata)
 
 
 def tanggal_wib() -> str:
@@ -334,8 +340,8 @@ def tanggal_wib() -> str:
 
 def teks_ringkas(h: Hasil, tanggal: str) -> str:
     """Ringkasan teks untuk pesan WhatsApp."""
-    baris = [f"*{JUDUL}*", tanggal, ""]
-    for t in TIM:
+    baris = [f"*{JUDUL.format(n=len(h.tim))}*", tanggal, ""]
+    for t in h.tim:
         r = h.ringkas[t]
         baris.append(f"*{t}* ({r['anggota']} anggota) – {r['perusahaan']} perusahaan, {r['Total']} dokumen ({_n1(r['per_anggota'])} per anggota)")
         baris += [f"{i}. {x[NAMA]} ({x['Total']})" for i, (_, x) in enumerate(h.tim[t].iterrows(), 1)] or ["(belum ada)"]
@@ -374,12 +380,12 @@ def gambar_png(h: Hasil, tanggal: str) -> bytes:
     from PIL import Image, ImageDraw
     f, fb, fj = _font(22), _font(22, True), _font(30, True)
     M, BR = 28, 42
-    semua = [str(x) for t in (*TIM, "belum") for x in (h.belum if t == "belum" else h.tim[t])[NAMA]]
+    semua = [str(x) for t in (*h.tim, "belum") for x in (h.belum if t == "belum" else h.tim[t])[NAMA]]
     ukur = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     lebar_nama = min(640, max(340, max([ukur.textlength(n, font=f) for n in semua] + [0]) + 40))
     kol = [58, int(lebar_nama), 134] + [106] * len(JENIS)
     W = 2 * M + sum(kol)
-    n_baris = sum(max(1, len(h.tim[t])) + 3 for t in TIM) + (len(h.belum) + 3 if len(h.belum) else 0) + 12
+    n_baris = sum(max(1, len(h.tim[t])) + 3 for t in h.tim) + (len(h.belum) + 3 if len(h.belum) else 0) + 16
     im = Image.new("RGB", (W, 220 + BR * n_baris), "white")
     d = ImageDraw.Draw(im)
 
@@ -420,24 +426,24 @@ def gambar_png(h: Hasil, tanggal: str) -> bytes:
     # judul
     d.rectangle([0, 0, W, 112], fill=NAVY)
     d.rectangle([0, 112, W, 120], fill=ORANYE)
-    d.text((M, 38), JUDUL, font=fj, fill="white", anchor="lm")
+    d.text((M, 38), JUDUL.format(n=len(h.tim)), font=fj, fill="white", anchor="lm")
     d.text((M, 84), f"{tanggal}  ·  SEMAR Bea Cukai", font=f, fill="#F7B733", anchor="lm")
     y = 120 + 22
 
     # ringkasan
     y = baris(y, ["Ringkasan", "", "Total", *JENIS], "kepala", 2)
-    for label in (*TIM, "Belum dipilih", "Total"):
+    for label in (*h.tim, "Belum dipilih", "Total"):
         r = h.ringkas[label]
         if label == "Belum dipilih" and not r["perusahaan"]:
             continue
         sebut = f"{label}  ({r['perusahaan']} perusahaan" + (f", {r['anggota']} anggota)" if "anggota" in r and label != "Belum dipilih" else ")")
         y = baris(y, [sebut, "", str(r["Total"]), *[angka(r[j]) for j in JENIS]],
-                  "total" if label == "Total" else ("genap" if label == "Tim 2" else "ganjil"), 2)
-    keterangan = [f"Dokumen per anggota: Tim 1 = {_n1(h.ringkas['Tim 1']['per_anggota'])}  ·  Tim 2 = {_n1(h.ringkas['Tim 2']['per_anggota'])}"
-                  f"  (selisih {h.selisih_per_anggota:+.1f})".replace(".", ",")]
+                  "total" if label == "Total" else ("genap" if label in ("Tim 2", "Tim 4") else "ganjil"), 2)
+    keterangan = ["Dokumen per anggota: " + "  ·  ".join(f"{t} = {_n1(h.ringkas[t]['per_anggota'])}" for t in h.tim)
+                  + (f"  (selisih {_n1(h.selisih_per_anggota)})" if len(h.tim) > 1 else "")]
     if any(v is not None for v in h.rata_jarak.values()):
         km = lambda v: "-" if v is None else f"{v:.1f} km".replace(".", ",")      # noqa: E731
-        keterangan.append(f"Rata-rata jarak antar perusahaan dalam tim: Tim 1 = {km(h.rata_jarak.get('Tim 1'))}  ·  Tim 2 = {km(h.rata_jarak.get('Tim 2'))}")
+        keterangan.append("Rata-rata jarak antar perusahaan dalam tim: " + "  ·  ".join(f"{t} = {km(h.rata_jarak.get(t))}" for t in h.tim))
     for k in keterangan:
         d.text((M, y + 24), k, font=fb, fill=NAVY, anchor="lm")
         y += 34
@@ -454,8 +460,8 @@ def gambar_png(h: Hasil, tanggal: str) -> bytes:
         y = baris(y, ["", "TOTAL", t["Total"] if t else 0, *[angka(t[j]) if t else "-" for j in JENIS]], "total")
         return y + 24
 
-    y = daftar(y, f"Tim 1 ({h.anggota[0]} anggota) – Daftar Perusahaan yang Diperiksa", h.tim["Tim 1"], "kepala")
-    y = daftar(y, f"Tim 2 ({h.anggota[1]} anggota) – Daftar Perusahaan yang Diperiksa", h.tim["Tim 2"], "kepala")
+    for t, n in zip(h.tim, h.anggota):
+        y = daftar(y, f"{t} ({n} anggota) – Daftar Perusahaan yang Diperiksa", h.tim[t], "kepala")
     if len(h.belum):
         y = daftar(y, "Belum dipilih timnya", h.belum, "kepala2")
     im = im.crop((0, 0, W, y))
@@ -486,27 +492,26 @@ def html_hasil(h: Hasil, tanggal: str, png: bytes | None = None, ringkas_wa: str
     """Dokumen HTML lengkap sheet hasil. Dipakai di dalam iframe: tombol Cetak mencetak isi iframe saja."""
     kepala = "".join(f"<th>{j}</th>" for j in JENIS)
     baris = ""
-    for label in (*TIM, "Belum dipilih", "Total"):
+    for label in (*h.tim, "Belum dipilih", "Total"):
         r = h.ringkas[label]
         if label == "Belum dipilih" and not r["perusahaan"]:
             continue
         kls = " class=tot" if label == "Total" else ""
         ang = f"{r['anggota']}" if "anggota" in r and label != "Belum dipilih" else "-"
-        per = _n1(r["per_anggota"]) if "per_anggota" in r and label in TIM else "-"
+        per = _n1(r["per_anggota"]) if "per_anggota" in r and label in h.tim else "-"
         baris += (f"<tr{kls}><td class=l>{label}</td><td class=c>{ang}</td><td class=c>{r['perusahaan']}</td><td class=c><b>{r['Total']}</b></td>"
                   f"<td class=c>{per}</td>" + "".join(f"<td class=c>{_n(r[j])}</td>" for j in JENIS) + "</tr>")
-    sp = h.selisih_per_anggota
-    sel = (f"Dokumen per anggota: Tim 1 <b>{_n1(h.ringkas['Tim 1']['per_anggota'])}</b> · Tim 2 <b>{_n1(h.ringkas['Tim 2']['per_anggota'])}</b>"
-           f" (selisih <b>{sp:+.1f}</b>)".replace(".", ","))
+    sel = ("Dokumen per anggota: " + " · ".join(f"{t} <b>{_n1(h.ringkas[t]['per_anggota'])}</b>" for t in h.tim)
+           + (f" (selisih <b>{_n1(h.selisih_per_anggota)}</b>)" if len(h.tim) > 1 else ""))
     if any(v is not None for v in h.rata_jarak.values()):
         km = lambda v: "-" if v is None else f"{v:.1f} km".replace(".", ",")      # noqa: E731
-        sel += f"<br>Rata-rata jarak antar perusahaan dalam tim: Tim 1 <b>{km(h.rata_jarak.get('Tim 1'))}</b> · Tim 2 <b>{km(h.rata_jarak.get('Tim 2'))}</b>"
+        sel += "<br>Rata-rata jarak antar perusahaan dalam tim: " + " · ".join(f"{t} <b>{km(h.rata_jarak.get(t))}</b>" for t in h.tim)
     peringatan = (f'<div class=awas>Ada {h.ringkas["Belum dipilih"]["perusahaan"]} perusahaan yang belum dipilih timnya.</div>'
                   if h.ringkas["Belum dipilih"]["perusahaan"] else "")
-    bagian = _tabel_tim(f"Tim 1 ({h.anggota[0]} anggota) – Daftar Perusahaan yang Diperiksa", h.tim["Tim 1"], "t1") + _tabel_tim(
-        f"Tim 2 ({h.anggota[1]} anggota) – Daftar Perusahaan yang Diperiksa", h.tim["Tim 2"], "t2")
+    bagian = "".join(_tabel_tim(f"{t} ({n} anggota) – Daftar Perusahaan yang Diperiksa", h.tim[t], f"t{i}")
+                     for i, (t, n) in enumerate(zip(h.tim, h.anggota), 1))
     if len(h.belum):
-        bagian += _tabel_tim("Belum dipilih timnya", h.belum, "t3")
+        bagian += _tabel_tim("Belum dipilih timnya", h.belum, "tb")
     uri = "data:image/png;base64," + base64.b64encode(png).decode() if png else ""
     tombol_wa = ('<button id=wa class=wa>Kirim foto ke WhatsApp</button><button id=unduh>Unduh foto</button>' if png else "")
     js_data = (f"var FOTO={_js(uri)},TEKS={_js(ringkas_wa)},NAMA={_js('pembagian-tim-' + datetime.now().strftime('%Y%m%d') + '.png')};"
@@ -526,7 +531,7 @@ table{{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 6px}}
 th{{background:#0A1F44;color:#fff;padding:6px 6px;border:1px solid #0A1F44;font-size:12.5px}}
 td{{padding:5px 7px;border:1px solid #D9CDB8}}tbody tr:nth-child(even){{background:#FFF8EC}}
 td.c{{text-align:center}}td.l{{text-align:left}}tr.tot td{{background:#FFEFD2;font-weight:700}}td.kosong{{text-align:center;color:#8A8F9E;font-style:italic}}
-h3{{margin:16px 0 6px;padding:6px 10px;color:#fff;border-radius:6px;font-size:14px}}h3.t1{{background:#0A1F44}}h3.t2{{background:#F58220}}h3.t3{{background:#8A8F9E}}
+h3{{margin:16px 0 6px;padding:6px 10px;color:#fff;border-radius:6px;font-size:14px}}h3.t1{{background:#0A1F44}}h3.t2{{background:#F58220}}h3.t3{{background:#1B4F9C}}h3.t4{{background:#B85C0A}}h3.tb{{background:#8A8F9E}}
 .sel{{margin:6px 0 0;font-size:13px}}.awas{{margin:8px 0 0;padding:6px 10px;background:#FFF1CC;border-left:4px solid #F58220;font-size:12.5px}}
 .kecil{{font-size:11px;color:#8A8F9E;margin-top:10px}}
 @page{{size:A4 portrait;margin:10mm}}
@@ -534,7 +539,7 @@ h3{{margin:16px 0 6px;padding:6px 10px;color:#fff;border-radius:6px;font-size:14
 </style></head><body>
 <div class=bar><button id=cetak>Cetak</button>{tombol_wa}<span id=pesan></span></div>
 <div class=kertas>
-<div class=judul><b>{H.escape(JUDUL)}</b><span>{H.escape(tanggal)} · SEMAR Bea Cukai</span></div>
+<div class=judul><b>{H.escape(JUDUL.format(n=len(h.tim)))}</b><span>{H.escape(tanggal)} · SEMAR Bea Cukai</span></div>
 <h3 class=t1 style="margin-top:12px">Ringkasan</h3>
 <table><thead><tr><th>Tim</th><th>Anggota</th><th>Perusahaan</th><th>Total Dok</th><th>Dok / anggota</th>{kepala}</tr></thead><tbody>{baris}</tbody></table>
 <div class=sel>{sel}</div>{peringatan}

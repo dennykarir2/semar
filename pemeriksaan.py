@@ -391,6 +391,17 @@ def ocr_semua(kunci: str, berkas: list[Berkas], progres=lambda t: None) -> list[
     return hasil
 
 
+KATA_DOKUMEN = re.compile(r"invoice|packing\s*list|pemberitahuan|\bbc\s*\d\.\d|faktur|surat jalan|bill of lading|delivery order", re.I)
+
+
+def kenali_jenis(b: Berkas, teks: str, galat: str = "") -> str:
+    """Perkiraan jenis berkas di kolom dokumen: "dokumen", "label", atau "barang" (dari banyaknya teks OCR)."""
+    isi = re.sub(r"\[[^\]\n]* foto\]", "", teks).strip()
+    if b.pdf or galat or len(isi) >= 600 or (len(isi) >= 200 and KATA_DOKUMEN.search(isi)):
+        return "dokumen"
+    return "label" if len(isi) >= 15 else "barang"
+
+
 def siapkan_gambar_visi(berkas: list[Berkas], ocr: list[dict]) -> list[dict]:
     """Foto untuk AI: foto label dan foto barang; foto dokumen (utuh + potongan atas/tengah/bawah, karena OCR pada foto
     miring bisa meleset). PDF tidak dikirim sebagai gambar."""
@@ -1125,6 +1136,10 @@ def jalankan(agen, berkas: list[Berkas], p: Pengaturan, progres=lambda t: None) 
     diproses = [b for b in berkas if b.slot in SLOT_PROSES]          # "Foto/File lainnya" tidak masuk OCR maupun AI
     progres(f"Membaca {len(diproses)} berkas dengan OCR...")
     ocr = ocr_semua(agen.klien.api_key, diproses, progres)
+    jenis = [kenali_jenis(b, o["teks"], o["galat"]) if b.slot == "dokumen" else b.slot for b, o in zip(diproses, ocr)]
+    if "dokumen" in jenis:          # bila tidak ada yang dikenali sebagai dokumen, semua tetap dibaca sebagai dokumen
+        for b, o, j in zip(diproses, ocr, jenis):
+            b.slot = o["slot"] = j
     gambar = siapkan_gambar_visi(diproses, ocr)
     return analisis(agen, ocr, gambar, p, progres)
 
